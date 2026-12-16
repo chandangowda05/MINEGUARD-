@@ -44,7 +44,8 @@ export default function Settings() {
       if (isSupabaseConfigured() && !demoMode) {
         await saveThresholds(thresholds);
       }
-      toast.success('Demonstration safety parameters saved.');
+      window.dispatchEvent(new CustomEvent('mineguard:thresholds-updated', { detail: thresholds }));
+      toast.success('Safety parameters saved & live monitor updated.');
     } catch (err) {
       console.error(err);
       toast.error('Failed to save settings.');

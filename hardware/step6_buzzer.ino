@@ -64,6 +64,7 @@ const char* SUPABASE_READINGS_URL  = "https://nfmziyqvklujuauostug.supabase.co/r
 const char* SUPABASE_LOCATIONS_URL = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/worker_locations";
 const char* SUPABASE_ALERTS_URL    = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/alerts";
 const char* SUPABASE_HELMET_URL    = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/helmets";
+const char* SUPABASE_SETTINGS_URL  = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/system_settings";
 const char* SUPABASE_KEY           = "sb_publishable_gljiKHnXWIDfaIiChuyA1A_9YYqJLUM";
 
 const char* HELMET_UUID  = "a1111111-1111-1111-1111-111111111111"; // HLMT-101
@@ -116,13 +117,26 @@ unsigned long freeFallStartTime = 0;
 unsigned long lastFallAlertSent = 0;
 unsigned long lastHazardAlertTime = 0;
 
-// Gas Alert Safety Gate (Disabled during bench testing so MQ-7 warm-up never spams alerts)
-const bool ENABLE_AUTO_GAS_ALERTS      = false;
-const int MQ2_CRITICAL_RAW_THRESHOLD   = 2800;
-const int MQ7_CRITICAL_RAW_THRESHOLD   = 4050;
-const int MQ135_CRITICAL_RAW_THRESHOLD = 3600;
-const float TEMP_CRITICAL_THRESHOLD    = 45.0;
-int mq7Baseline = 3900; // Auto-calibrated on boot in clean room air
+// Dynamic Warning & Critical Thresholds (Auto-synced from Dashboard / Supabase)
+const bool ENABLE_AUTO_THRESHOLD_ALERTS = true;
+float tempWarnThreshold   = 35.0;
+float tempCritThreshold   = 45.0;
+float humWarnThreshold    = 80.0;
+float humCritThreshold    = 95.0;
+int mq2WarnThreshold      = 1500;
+int mq2CritThreshold      = 3000;
+float mq7WarnPpmThreshold = 212.0;
+float mq7CritPpmThreshold = 500.0;
+int mq135WarnThreshold    = 2600;
+int mq135CritThreshold    = 3600;
+
+int mq7Baseline = 2900; // Auto-calibrated on boot in clean room air
+unsigned long lastThresholdSync = 0;
+unsigned long lastTempAlertTime = 0;
+unsigned long lastHumAlertTime = 0;
+unsigned long lastMq2AlertTime = 0;
+unsigned long lastMq7AlertTime = 0;
+unsigned long lastMq135AlertTime = 0;
 
 // Buzzer Alarm State
 bool remoteBuzzerActive = false;
@@ -205,9 +219,9 @@ void calibrateMq7Baseline() {
 
 float calculateCoPpm(int rawAdc) {
   int delta = rawAdc - mq7Baseline;
-  if (delta <= 25) return 3.5; // Normal clean room air
-  float ppm = 3.5 + ((float)delta / 400.0) * 120.0;
-  if (ppm > 500.0) ppm = 500.0;
+  if (delta <= 35) return 3.5; // Normal clean room air
+  float ppm = 3.5 + ((float)delta / 900.0) * 450.0;
+  if (ppm > 600.0) ppm = 600.0;
   return ppm;
 }
 
@@ -340,6 +354,37 @@ void sendAlert(const char* alertType, const char* severity, const char* descript
   http.end();
 }
 
+// Sync live Warning/Critical thresholds from Supabase system_settings
+void syncThresholdsFromSupabase() {
+  HTTPClient http;
+  String url = String(SUPABASE_SETTINGS_URL) + "?setting_key=eq.sensor_thresholds&select=setting_value&limit=1";
+  http.begin(url);
+  http.addHeader("apikey", SUPABASE_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
+
+  int code = http.GET();
+  if (code == 200) {
+    String payload = http.getString();
+    StaticJsonDocument<768> doc;
+    if (!deserializeJson(doc, payload) && doc.is<JsonArray>() && doc.size() > 0) {
+      JsonObject v = doc[0]["setting_value"];
+      if (!v.isNull()) {
+        if (v.containsKey("temperature_warning"))  tempWarnThreshold   = v["temperature_warning"].as<float>();
+        if (v.containsKey("temperature_critical")) tempCritThreshold   = v["temperature_critical"].as<float>();
+        if (v.containsKey("humidity_warning"))     humWarnThreshold    = v["humidity_warning"].as<float>();
+        if (v.containsKey("humidity_critical"))    humCritThreshold    = v["humidity_critical"].as<float>();
+        if (v.containsKey("mq3_warning"))          mq2WarnThreshold    = v["mq3_warning"].as<int>();
+        if (v.containsKey("mq3_critical"))         mq2CritThreshold    = v["mq3_critical"].as<int>();
+        if (v.containsKey("mq7_warning"))          mq7WarnPpmThreshold = v["mq7_warning"].as<float>();
+        if (v.containsKey("mq7_critical"))         mq7CritPpmThreshold = v["mq7_critical"].as<float>();
+        if (v.containsKey("mq135_warning"))        mq135WarnThreshold  = v["mq135_warning"].as<int>();
+        if (v.containsKey("mq135_critical"))       mq135CritThreshold  = v["mq135_critical"].as<int>();
+      }
+    }
+  }
+  http.end();
+}
+
 void sendGpsLocation(double lat, double lng) {
   HTTPClient http;
   http.begin(SUPABASE_LOCATIONS_URL);
@@ -362,6 +407,37 @@ void sendGpsLocation(double lat, double lng) {
     Serial.printf("📍 [GPS OK] Location pushed to Map: %.6f, %.6f (HTTP %d)\n", lat, lng, httpCode);
   } else {
     Serial.printf("[GPS ERROR] Failed to push location, HTTP: %d\n", httpCode);
+  }
+  http.end();
+}
+
+// Sync live Warning/Critical thresholds from Supabase system_settings
+void syncThresholdsFromSupabase() {
+  HTTPClient http;
+  String url = String(SUPABASE_SETTINGS_URL) + "?setting_key=eq.sensor_thresholds&select=setting_value&limit=1";
+  http.begin(url);
+  http.addHeader("apikey", SUPABASE_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
+
+  int code = http.GET();
+  if (code == 200) {
+    String payload = http.getString();
+    StaticJsonDocument<768> doc;
+    if (!deserializeJson(doc, payload) && doc.is<JsonArray>() && doc.size() > 0) {
+      JsonObject v = doc[0]["setting_value"];
+      if (!v.isNull()) {
+        if (v.containsKey("temperature_warning"))  tempWarnThreshold   = v["temperature_warning"].as<float>();
+        if (v.containsKey("temperature_critical")) tempCritThreshold   = v["temperature_critical"].as<float>();
+        if (v.containsKey("humidity_warning"))     humWarnThreshold    = v["humidity_warning"].as<float>();
+        if (v.containsKey("humidity_critical"))    humCritThreshold    = v["humidity_critical"].as<float>();
+        if (v.containsKey("mq3_warning"))          mq2WarnThreshold    = v["mq3_warning"].as<int>();
+        if (v.containsKey("mq3_critical"))         mq2CritThreshold    = v["mq3_critical"].as<int>();
+        if (v.containsKey("mq7_warning"))          mq7WarnPpmThreshold = v["mq7_warning"].as<float>();
+        if (v.containsKey("mq7_critical"))         mq7CritPpmThreshold = v["mq7_critical"].as<float>();
+        if (v.containsKey("mq135_warning"))        mq135WarnThreshold  = v["mq135_warning"].as<int>();
+        if (v.containsKey("mq135_critical"))       mq135CritThreshold  = v["mq135_critical"].as<int>();
+      }
+    }
   }
   http.end();
 }
@@ -410,6 +486,37 @@ void pollSupabaseAlarmState() {
         Serial.println(remoteBuzzerActive
           ? "🔔 [REMOTE BUZZER] Control room triggered helmet siren!"
           : "🔇 [REMOTE BUZZER] Control room silenced helmet siren.");
+      }
+    }
+  }
+  http.end();
+}
+
+// Sync live Warning/Critical thresholds from Supabase system_settings
+void syncThresholdsFromSupabase() {
+  HTTPClient http;
+  String url = String(SUPABASE_SETTINGS_URL) + "?setting_key=eq.sensor_thresholds&select=setting_value&limit=1";
+  http.begin(url);
+  http.addHeader("apikey", SUPABASE_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
+
+  int code = http.GET();
+  if (code == 200) {
+    String payload = http.getString();
+    StaticJsonDocument<768> doc;
+    if (!deserializeJson(doc, payload) && doc.is<JsonArray>() && doc.size() > 0) {
+      JsonObject v = doc[0]["setting_value"];
+      if (!v.isNull()) {
+        if (v.containsKey("temperature_warning"))  tempWarnThreshold   = v["temperature_warning"].as<float>();
+        if (v.containsKey("temperature_critical")) tempCritThreshold   = v["temperature_critical"].as<float>();
+        if (v.containsKey("humidity_warning"))     humWarnThreshold    = v["humidity_warning"].as<float>();
+        if (v.containsKey("humidity_critical"))    humCritThreshold    = v["humidity_critical"].as<float>();
+        if (v.containsKey("mq3_warning"))          mq2WarnThreshold    = v["mq3_warning"].as<int>();
+        if (v.containsKey("mq3_critical"))         mq2CritThreshold    = v["mq3_critical"].as<int>();
+        if (v.containsKey("mq7_warning"))          mq7WarnPpmThreshold = v["mq7_warning"].as<float>();
+        if (v.containsKey("mq7_critical"))         mq7CritPpmThreshold = v["mq7_critical"].as<float>();
+        if (v.containsKey("mq135_warning"))        mq135WarnThreshold  = v["mq135_warning"].as<int>();
+        if (v.containsKey("mq135_critical"))       mq135CritThreshold  = v["mq135_critical"].as<int>();
       }
     }
   }
@@ -545,20 +652,54 @@ void loop() {
     int mq135Raw = analogRead(MQ135_PIN);
     float mq7Ppm = calculateCoPpm(mq7Raw);
 
-    // High-threshold Gas & Heat Alert Triggers (Gas alerts gated by ENABLE_AUTO_GAS_ALERTS)
-    if (millis() > 90000 && (millis() - lastHazardAlertTime > 60000)) {
-      if (ENABLE_AUTO_GAS_ALERTS && mq2Raw >= MQ2_CRITICAL_RAW_THRESHOLD) {
-        lastHazardAlertTime = millis();
-        sendAlert("HAZARDOUS_GAS", "CRITICAL", "High Methane / Smoke gas detected by MQ-2 sensor!", currentLat, currentLng);
-      } else if (ENABLE_AUTO_GAS_ALERTS && mq7Raw >= MQ7_CRITICAL_RAW_THRESHOLD) {
-        lastHazardAlertTime = millis();
-        sendAlert("CARBON_MONOXIDE", "CRITICAL", "High Carbon Monoxide level detected by MQ-7 sensor!", currentLat, currentLng);
-      } else if (ENABLE_AUTO_GAS_ALERTS && mq135Raw >= MQ135_CRITICAL_RAW_THRESHOLD) {
-        lastHazardAlertTime = millis();
-        sendAlert("HAZARDOUS_GAS", "HIGH", "High Ammonia / NOx / Toxic fumes detected by MQ-135 Air Quality sensor!", currentLat, currentLng);
-      } else if (temperature >= TEMP_CRITICAL_THRESHOLD) {
-        lastHazardAlertTime = millis();
-        sendAlert("HIGH_TEMPERATURE", "HIGH", "Extreme ambient heat detected in mine shaft!", currentLat, currentLng);
+    // Sync Dashboard thresholds every 12 seconds
+    if (millis() - lastThresholdSync >= 12000 || lastThresholdSync == 0) {
+      lastThresholdSync = millis();
+      syncThresholdsFromSupabase();
+    }
+
+    // Check Warning & Critical thresholds across ALL 5 sensors (starts 10s after boot)
+    if (ENABLE_AUTO_THRESHOLD_ALERTS && millis() > 10000) {
+      unsigned long now = millis();
+
+      if (temperature >= tempCritThreshold && (now - lastTempAlertTime > 60000)) {
+        lastTempAlertTime = now;
+        sendAlert("HIGH_TEMPERATURE", "CRITICAL", "CRITICAL: Ambient temperature exceeded critical threshold!", currentLat, currentLng);
+      } else if (temperature >= tempWarnThreshold && (now - lastTempAlertTime > 60000)) {
+        lastTempAlertTime = now;
+        sendAlert("HIGH_TEMPERATURE", "HIGH", "WARNING: Ambient temperature reached warning threshold!", currentLat, currentLng);
+      }
+
+      if (humidity >= humCritThreshold && (now - lastHumAlertTime > 60000)) {
+        lastHumAlertTime = now;
+        sendAlert("HIGH_HUMIDITY", "CRITICAL", "CRITICAL: Mine humidity exceeded critical threshold!", currentLat, currentLng);
+      } else if (humidity >= humWarnThreshold && (now - lastHumAlertTime > 60000)) {
+        lastHumAlertTime = now;
+        sendAlert("HIGH_HUMIDITY", "HIGH", "WARNING: Mine humidity reached warning threshold!", currentLat, currentLng);
+      }
+
+      if (mq2Raw >= mq2CritThreshold && (now - lastMq2AlertTime > 60000)) {
+        lastMq2AlertTime = now;
+        sendAlert("HAZARDOUS_GAS", "CRITICAL", "CRITICAL: High Methane / Smoke gas detected by MQ-2 sensor!", currentLat, currentLng);
+      } else if (mq2Raw >= mq2WarnThreshold && (now - lastMq2AlertTime > 60000)) {
+        lastMq2AlertTime = now;
+        sendAlert("HAZARDOUS_GAS", "HIGH", "WARNING: MQ-2 Methane / Smoke reached warning threshold!", currentLat, currentLng);
+      }
+
+      if (mq7Ppm >= mq7CritPpmThreshold && (now - lastMq7AlertTime > 60000)) {
+        lastMq7AlertTime = now;
+        sendAlert("CARBON_MONOXIDE", "CRITICAL", "CRITICAL: Dangerous Carbon Monoxide level detected by MQ-7!", currentLat, currentLng);
+      } else if (mq7Ppm >= mq7WarnPpmThreshold && (now - lastMq7AlertTime > 60000)) {
+        lastMq7AlertTime = now;
+        sendAlert("CARBON_MONOXIDE", "HIGH", "WARNING: MQ-7 Carbon Monoxide reached warning threshold!", currentLat, currentLng);
+      }
+
+      if (mq135Raw >= mq135CritThreshold && (now - lastMq135AlertTime > 60000)) {
+        lastMq135AlertTime = now;
+        sendAlert("HAZARDOUS_GAS", "CRITICAL", "CRITICAL: Toxic fumes detected by MQ-135 Air Quality sensor!", currentLat, currentLng);
+      } else if (mq135Raw >= mq135WarnThreshold && (now - lastMq135AlertTime > 60000)) {
+        lastMq135AlertTime = now;
+        sendAlert("HAZARDOUS_GAS", "HIGH", "WARNING: MQ-135 Air Quality reached warning threshold!", currentLat, currentLng);
       }
     }
 

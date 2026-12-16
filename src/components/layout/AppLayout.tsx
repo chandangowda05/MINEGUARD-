@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom';
 import { useAppContext } from '../../context/AppContext';
+import { useThresholdAlertMonitor } from '../../hooks/useThresholdAlertMonitor';
 import Sidebar from './Sidebar';
 import TopNav from './TopNav';
 import EmergencyBanner from '../alerts/EmergencyBanner';
@@ -7,6 +8,7 @@ import { clsx } from 'clsx';
 
 export default function AppLayout() {
   const { sidebarCollapsed } = useAppContext();
+  useThresholdAlertMonitor();
 
   return (
     <div className="flex h-screen" style={{ backgroundColor: '#0a101f', color: '#f1f5f9' }}>

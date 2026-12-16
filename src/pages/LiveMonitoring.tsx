@@ -145,8 +145,9 @@ export default function LiveMonitoring() {
     if (isSupabaseConfigured() && !demoMode) {
       await saveThresholds(editingThresholds);
     }
+    window.dispatchEvent(new CustomEvent('mineguard:thresholds-updated', { detail: editingThresholds }));
     setShowThresholdModal(false);
-    toast.success('Demonstration safety thresholds updated successfully.');
+    toast.success('Safety thresholds updated & live alert monitor synchronized.');
   };
 
   const handleToggleHelmetBuzzer = async () => {
@@ -892,6 +893,66 @@ export default function LiveMonitoring() {
                     setEditingThresholds({
                       ...editingThresholds,
                       mq7_critical: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-900 p-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-300">MQ-2 Gas Warning (Raw)</label>
+                <input
+                  type="number"
+                  value={editingThresholds.mq3_warning}
+                  onChange={(e) =>
+                    setEditingThresholds({
+                      ...editingThresholds,
+                      mq3_warning: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-900 p-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-300">MQ-2 Gas Critical (Raw)</label>
+                <input
+                  type="number"
+                  value={editingThresholds.mq3_critical}
+                  onChange={(e) =>
+                    setEditingThresholds({
+                      ...editingThresholds,
+                      mq3_critical: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-900 p-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-300">MQ-135 AQI Warning (Raw)</label>
+                <input
+                  type="number"
+                  value={editingThresholds.mq135_warning ?? 2600}
+                  onChange={(e) =>
+                    setEditingThresholds({
+                      ...editingThresholds,
+                      mq135_warning: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1 w-full rounded border border-slate-700 bg-slate-900 p-2 text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-300">MQ-135 AQI Critical (Raw)</label>
+                <input
+                  type="number"
+                  value={editingThresholds.mq135_critical ?? 3600}
+                  onChange={(e) =>
+                    setEditingThresholds({
+                      ...editingThresholds,
+                      mq135_critical: Number(e.target.value),
                     })
                   }
                   className="mt-1 w-full rounded border border-slate-700 bg-slate-900 p-2 text-white"
