@@ -683,7 +683,7 @@ export default function LiveMonitoring() {
         </div>
       </div>
 
-      {/* Actuator G: 2-Pin Piezo Buzzer Alarm & Remote Evacuation Pager */}
+      {/* Actuator G: 3-Pin Active-LOW Buzzer Module & Remote Evacuation Pager */}
       <div className="rounded-lg border border-slate-800 bg-[#161c2d] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className={`p-2.5 rounded-md ${
@@ -699,7 +699,7 @@ export default function LiveMonitoring() {
           </div>
           <div>
             <h4 className="text-sm font-bold text-white flex items-center gap-2">
-              HELMET AUDIBLE BUZZER ACTUATOR (GPIO 26)
+              HELMET AUDIBLE BUZZER MODULE (GPIO 26 • ACTIVE-LOW)
               {reading.buzzer_active || activeHelmet?.buzzer_active ? (
                 <span className="text-[10px] font-bold text-rose-400 bg-rose-950 px-2 py-0.5 rounded border border-rose-800">
                   ALARM SOUNDING

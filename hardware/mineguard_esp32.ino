@@ -1,14 +1,16 @@
 /*
  * ============================================================================
- * MINEGUARD - FULL SMART HELMET FIRMWARE (ALL SENSORS + LOUD 2-PIN BUZZER)
- * Sensors: GPS + MPU-6050 + MQ-2 + MQ-7 + MQ-135 + DHT11 + SOS + 2-Pin Buzzer
+ * MINEGUARD - FULL SMART HELMET FIRMWARE (ALL SENSORS + ACTIVE-LOW BUZZER)
+ * Sensors: GPS + MPU-6050 + MQ-2 + MQ-7 + MQ-135 + DHT11 + SOS + 3-Pin Buzzer
  * ============================================================================
  *
  * COMPLETE WIRING GUIDE:
  * ----------------------------------------------------------------------------
- * 1. 2-PIN BUZZER (LOUD ALERT SIREN):
- *    - (+) Positive / Red Wire     ──► ESP32 GPIO 26
- *    - (-) Negative / Orange Wire  ──► ESP32 GND
+ * 1. 3-PIN ACTIVE-LOW BUZZER MODULE (GND | I/O | VCC):
+ *    - VCC (Purple wire) ──► ESP32 3.3V   (CRITICAL: Use 3.3V, NOT 5V/VIN,
+ *                                          so HIGH=3.3V turns the PNP OFF!)
+ *    - I/O (Red wire)    ──► ESP32 GPIO 26 (Active LOW: LOW=LOUD ON, HIGH=OFF)
+ *    - GND (Blue wire)   ──► ESP32 GND
  *
  * 2. NEO-6M GPS MODULE (HardwareSerial 2):
  *    - VCC   ──► ESP32 VIN (5V)
@@ -71,7 +73,7 @@ const char* WORKER_UUID  = "b1111111-1111-1111-1111-111111111111"; // soldier
 // ----------------------------------------------------------------------------
 #define DHT_PIN          4
 #define DHT_TYPE         DHT11
-#define BUZZER_PIN       26   // 2-Pin Buzzer (+) -> GPIO 26, (-) -> GND
+#define BUZZER_PIN       26   // 3-Pin Module I/O -> GPIO 26 | VCC -> 3.3V | GND -> GND
 #define SOS_BUTTON_PIN   27
 #define MQ2_PIN          34
 #define MQ7_PIN          35
@@ -81,8 +83,8 @@ const char* WORKER_UUID  = "b1111111-1111-1111-1111-111111111111"; // soldier
 #define GPS_RX_PIN       16   // Connect to GPS TX
 #define GPS_TX_PIN       17   // Connect to GPS RX
 
-// Set to true ONLY if your buzzer is a PASSIVE piezo (only makes soft clicks with false)
-const bool PASSIVE_BUZZER = false;
+// Blue module silkscreen "低电平触发" = Active-LOW Trigger (LOW = ON, HIGH = OFF)
+const bool BUZZER_ACTIVE_LOW = true;
 
 DHT dht(DHT_PIN, DHT_TYPE);
 TinyGPSPlus gps;
@@ -121,23 +123,16 @@ bool beepPhaseOn = false;
 
 void setBuzzerHardware(bool on) {
   if (on) {
-    if (PASSIVE_BUZZER) {
-      tone(BUZZER_PIN, 2700);
-    } else {
-      digitalWrite(BUZZER_PIN, HIGH);
-    }
+    digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LOW ? LOW : HIGH);
   } else {
-    if (PASSIVE_BUZZER) {
-      noTone(BUZZER_PIN);
-    }
-    digitalWrite(BUZZER_PIN, LOW);
+    digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LOW ? HIGH : LOW);
   }
 }
 
 void playLoudAlertBurst(int count) {
   for (int i = 0; i < count; i++) {
     setBuzzerHardware(true);
-    delay(350);
+    delay(450);
     setBuzzerHardware(false);
     if (i < count - 1) delay(120);
   }
@@ -153,7 +148,7 @@ void updateLoudAlertSiren(bool alarmActive) {
   }
 
   unsigned long now = millis();
-  unsigned long phaseDuration = beepPhaseOn ? 550 : 120;
+  unsigned long phaseDuration = beepPhaseOn ? 800 : 150;
   if (now - lastBeepToggle >= phaseDuration) {
     lastBeepToggle = now;
     beepPhaseOn = !beepPhaseOn;
@@ -379,11 +374,12 @@ void setup() {
   Serial.println("  MINEGUARD - SMART SAFETY HELMET FIRMWARE READY            ");
   Serial.println("============================================================");
 
+  setBuzzerHardware(false);
   pinMode(BUZZER_PIN, OUTPUT);
   setBuzzerHardware(false);
-  setBuzzerHardware(true); delay(120); setBuzzerHardware(false); delay(100);
-  setBuzzerHardware(true); delay(120); setBuzzerHardware(false);
-  Serial.printf("[OK] 2-Pin Buzzer initialized on GPIO %d\n", BUZZER_PIN);
+  setBuzzerHardware(true); delay(140); setBuzzerHardware(false); delay(100);
+  setBuzzerHardware(true); delay(140); setBuzzerHardware(false);
+  Serial.printf("[OK] 3-Pin Active-LOW Buzzer initialized on GPIO %d\n", BUZZER_PIN);
 
   pinMode(SOS_BUTTON_PIN, INPUT_PULLUP);
   pinMode(MQ2_PIN, INPUT);

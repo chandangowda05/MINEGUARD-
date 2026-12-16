@@ -1,15 +1,17 @@
 /*
  * ============================================================================
- * MINEGUARD - STEP 6: 2-PIN LOUD BUZZER + ALL HELMET SENSORS
+ * MINEGUARD - STEP 6: 3-PIN ACTIVE-LOW LOUD BUZZER MODULE + ALL SENSORS
+ * Module Type: Blue 3-Pin Low-Level Trigger (低电平触发) Active Buzzer Module
  * Combined with: GPS + MPU-6050 + MQ-2 + MQ-7 + MQ-135 + DHT11 + SOS Button
  * ============================================================================
  *
  * COMPLETE WIRING GUIDE:
  * ----------------------------------------------------------------------------
- * 1. 2-PIN BUZZER (LOUD ALERT SIREN):
- *    - (+) Positive / Red Wire     ──► ESP32 GPIO 26
- *    - (-) Negative / Orange Wire  ──► ESP32 GND
- *    (Tip: Check the '+' mark on the buzzer top or longer pin for Positive)
+ * 1. 3-PIN ACTIVE-LOW BUZZER MODULE (GND | I/O | VCC):
+ *    - VCC (Purple wire) ──► ESP32 3.3V   (CRITICAL: Use 3.3V, NOT 5V/VIN,
+ *                                          so HIGH=3.3V turns the PNP OFF!)
+ *    - I/O (Red wire)    ──► ESP32 GPIO 26 (Active LOW: LOW=LOUD ON, HIGH=OFF)
+ *    - GND (Blue wire)   ──► ESP32 GND
  *
  * 2. NEO-6M GPS MODULE (HardwareSerial 2):
  *    - VCC   ──► ESP32 VIN (5V)
@@ -72,7 +74,7 @@ const char* WORKER_UUID  = "b1111111-1111-1111-1111-111111111111"; // soldier
 // ----------------------------------------------------------------------------
 #define DHT_PIN          4
 #define DHT_TYPE         DHT11
-#define BUZZER_PIN       26   // 2-Pin Buzzer (+) -> GPIO 26, (-) -> GND
+#define BUZZER_PIN       26   // 3-Pin Module I/O -> GPIO 26 | VCC -> 3.3V | GND -> GND
 #define SOS_BUTTON_PIN   27
 #define MQ2_PIN          34
 #define MQ7_PIN          35
@@ -82,8 +84,8 @@ const char* WORKER_UUID  = "b1111111-1111-1111-1111-111111111111"; // soldier
 #define GPS_RX_PIN       16   // Connect to GPS TX
 #define GPS_TX_PIN       17   // Connect to GPS RX
 
-// Set to true ONLY if your buzzer is a PASSIVE piezo (only makes soft clicks with false)
-const bool PASSIVE_BUZZER = false;
+// Blue module silkscreen "低电平触发" = Active-LOW Trigger (LOW = ON, HIGH = OFF)
+const bool BUZZER_ACTIVE_LOW = true;
 
 DHT dht(DHT_PIN, DHT_TYPE);
 TinyGPSPlus gps;
@@ -121,20 +123,13 @@ unsigned long lastBeepToggle = 0;
 bool beepPhaseOn = false;
 
 // ----------------------------------------------------------------------------
-// LOUD BUZZER DRIVER HELPERS
+// LOUD ACTIVE-LOW BUZZER DRIVER HELPERS (低电平触发)
 // ----------------------------------------------------------------------------
 void setBuzzerHardware(bool on) {
   if (on) {
-    if (PASSIVE_BUZZER) {
-      tone(BUZZER_PIN, 2700); // 2.7 kHz peak resonant loudness for passive piezo
-    } else {
-      digitalWrite(BUZZER_PIN, HIGH); // Full 3.3V continuous max loudness for active buzzer
-    }
+    digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LOW ? LOW : HIGH);
   } else {
-    if (PASSIVE_BUZZER) {
-      noTone(BUZZER_PIN);
-    }
-    digitalWrite(BUZZER_PIN, LOW);
+    digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LOW ? HIGH : LOW);
   }
 }
 
@@ -142,13 +137,13 @@ void setBuzzerHardware(bool on) {
 void playLoudAlertBurst(int count) {
   for (int i = 0; i < count; i++) {
     setBuzzerHardware(true);
-    delay(350);
+    delay(450);
     setBuzzerHardware(false);
     if (i < count - 1) delay(120);
   }
 }
 
-// Non-blocking loud siren cycle (550ms ON / 120ms OFF) while ANY alert is active
+// Non-blocking high-volume siren cycle (800ms FULL ON / 150ms OFF) during active alerts
 void updateLoudAlertSiren(bool alarmActive) {
   if (!alarmActive) {
     if (beepPhaseOn) {
@@ -159,7 +154,7 @@ void updateLoudAlertSiren(bool alarmActive) {
   }
 
   unsigned long now = millis();
-  unsigned long phaseDuration = beepPhaseOn ? 550 : 120; // Long loud blast, short gap
+  unsigned long phaseDuration = beepPhaseOn ? 800 : 150;
   if (now - lastBeepToggle >= phaseDuration) {
     lastBeepToggle = now;
     beepPhaseOn = !beepPhaseOn;
@@ -385,16 +380,18 @@ void setup() {
   delay(1000);
 
   Serial.println("\n============================================================");
-  Serial.println("  MINEGUARD - STEP 6: 2-PIN LOUD BUZZER + FULL HELMET       ");
+  Serial.println("  MINEGUARD - STEP 6: 3-PIN ACTIVE-LOW BUZZER + HELMET      ");
   Serial.println("============================================================");
 
+  // Pre-set HIGH (OFF) before OUTPUT mode to prevent boot click/chirp
+  setBuzzerHardware(false);
   pinMode(BUZZER_PIN, OUTPUT);
   setBuzzerHardware(false);
 
   // Loud startup test chirp (2 quick beeps)
-  setBuzzerHardware(true); delay(120); setBuzzerHardware(false); delay(100);
-  setBuzzerHardware(true); delay(120); setBuzzerHardware(false);
-  Serial.printf("[OK] 2-Pin Buzzer initialized on GPIO %d\n", BUZZER_PIN);
+  setBuzzerHardware(true); delay(140); setBuzzerHardware(false); delay(100);
+  setBuzzerHardware(true); delay(140); setBuzzerHardware(false);
+  Serial.printf("[OK] 3-Pin Active-LOW Buzzer initialized on GPIO %d\n", BUZZER_PIN);
 
   pinMode(SOS_BUTTON_PIN, INPUT_PULLUP);
   pinMode(MQ2_PIN, INPUT);

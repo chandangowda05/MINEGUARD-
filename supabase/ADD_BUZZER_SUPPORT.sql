@@ -1,5 +1,5 @@
 -- ============================================================================
--- MINEGUARD - STEP 6: 2-PIN BUZZER SUPPORT + SINGLE HARDWARE DEVICE CLEANUP
+-- MINEGUARD - STEP 6: 3-PIN ACTIVE-LOW BUZZER SUPPORT + SINGLE HARDWARE CLEANUP
 -- Run this in Supabase SQL Editor:
 -- https://supabase.com/dashboard/project/nfmziyqvklujuauostug/sql
 -- ============================================================================
