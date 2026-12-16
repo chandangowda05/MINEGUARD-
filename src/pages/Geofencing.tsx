@@ -137,8 +137,8 @@ export default function Geofencing() {
     }
     try {
       const [gList, wList] = await Promise.all([getGeofences(), getWorkers()]);
-      setGeofences(gList.length > 0 ? gList : DEMO_GEOFENCES);
-      setWorkers(wList.length > 0 ? wList : DEMO_WORKERS);
+      setGeofences(gList);
+      setWorkers(wList);
     } catch (err) {
       console.error('[MINEGUARD] Error loading geofences:', err);
     }

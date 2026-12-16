@@ -13,11 +13,13 @@ import {
   AlertCircle,
   ShieldAlert,
   Zap,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useRealtimeSensors } from '../hooks/useRealtimeSensors';
 import { useWorkerLocations } from '../hooks/useWorkerLocations';
 import { getWorkers } from '../services/workerService';
-import { getHelmets } from '../services/helmetService';
+import { getHelmets, updateHelmet } from '../services/helmetService';
 import { getThresholds, saveThresholds } from '../services/settingsService';
 import {
   DEMO_WORKERS,
@@ -142,6 +144,23 @@ export default function LiveMonitoring() {
     }
     setShowThresholdModal(false);
     toast.success('Demonstration safety thresholds updated successfully.');
+  };
+
+  const handleToggleHelmetBuzzer = async () => {
+    if (!activeHelmet) return;
+    const nextState = !activeHelmet.buzzer_active;
+    if (!isSupabaseConfigured() || demoMode) {
+      setHelmets(helmets.map((h) => (h.id === activeHelmet.id ? { ...h, buzzer_active: nextState } : h)));
+      toast.success(nextState ? 'Helmet buzzer triggered (Demo).' : 'Helmet buzzer silenced.');
+      return;
+    }
+    try {
+      const updated = await updateHelmet(activeHelmet.id, { buzzer_active: nextState });
+      setHelmets(helmets.map((h) => (h.id === activeHelmet.id ? updated : h)));
+      toast.success(nextState ? `🔔 Evacuation buzzer triggered on ${activeHelmet.helmet_code}!` : `🔇 Buzzer silenced on ${activeHelmet.helmet_code}.`);
+    } catch {
+      toast.error('Run supabase/ADD_BUZZER_SUPPORT.sql in Supabase SQL Editor first to enable remote buzzer control.');
+    }
   };
 
   return (
@@ -662,6 +681,62 @@ export default function LiveMonitoring() {
         <div className="text-xs text-slate-400 shrink-0">
           Last GNSS Ping: {loc?.created_at ? new Date(loc.created_at).toLocaleTimeString() : 'N/A'}
         </div>
+      </div>
+
+      {/* Actuator G: 2-Pin Piezo Buzzer Alarm & Remote Evacuation Pager */}
+      <div className="rounded-lg border border-slate-800 bg-[#161c2d] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className={`p-2.5 rounded-md ${
+            reading.buzzer_active || activeHelmet?.buzzer_active
+              ? 'bg-rose-500/20 text-rose-400 animate-pulse'
+              : 'bg-slate-800 text-cyan-400'
+          }`}>
+            {reading.buzzer_active || activeHelmet?.buzzer_active ? (
+              <Volume2 className="h-5 w-5" />
+            ) : (
+              <VolumeX className="h-5 w-5" />
+            )}
+          </div>
+          <div>
+            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+              HELMET AUDIBLE BUZZER ACTUATOR (GPIO 26)
+              {reading.buzzer_active || activeHelmet?.buzzer_active ? (
+                <span className="text-[10px] font-bold text-rose-400 bg-rose-950 px-2 py-0.5 rounded border border-rose-800">
+                  ALARM SOUNDING
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
+                  STANDBY / READY
+                </span>
+              )}
+            </h4>
+            <p className="text-xs text-slate-400">
+              Triggers automatically on SOS button press, Fall/Impact detection, or remote control room evacuation command.
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={handleToggleHelmetBuzzer}
+          disabled={!activeHelmet}
+          className={`shrink-0 flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
+            activeHelmet?.buzzer_active
+              ? 'bg-rose-600 hover:bg-rose-500 text-white'
+              : 'bg-amber-600 hover:bg-amber-500 text-white'
+          }`}
+        >
+          {activeHelmet?.buzzer_active ? (
+            <>
+              <VolumeX className="h-4 w-4" />
+              Silence Buzzer
+            </>
+          ) : (
+            <>
+              <Volume2 className="h-4 w-4" />
+              Trigger Helmet Buzzer
+            </>
+          )}
+        </button>
       </div>
 
       {/* Threshold Config Modal */}

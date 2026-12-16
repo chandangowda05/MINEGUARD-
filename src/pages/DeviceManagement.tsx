@@ -5,9 +5,12 @@ import {
   Battery,
   Search,
   X,
+  Volume2,
+  VolumeX,
+  Trash2,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { getHelmets, createHelmet, deleteHelmet } from '../services/helmetService';
+import { getHelmets, createHelmet, updateHelmet, deleteHelmet } from '../services/helmetService';
 import { getWorkers } from '../services/workerService';
 import { DEMO_HELMETS, DEMO_WORKERS } from '../services/demoDataService';
 import { isSupabaseConfigured } from '../services/supabase';
@@ -87,6 +90,40 @@ export default function DeviceManagement() {
 
     setShowAddModal(false);
     setFormData({ helmet_code: '', esp32_device_id: '' });
+  };
+
+  const handleToggleBuzzer = async (helmet: Helmet) => {
+    const nextState = !helmet.buzzer_active;
+
+    if (!isSupabaseConfigured() || demoMode) {
+      setHelmets(helmets.map((h) => (h.id === helmet.id ? { ...h, buzzer_active: nextState } : h)));
+      toast.success(nextState ? `${helmet.helmet_code} buzzer triggered (Demo).` : `${helmet.helmet_code} buzzer silenced.`);
+      return;
+    }
+
+    try {
+      const updated = await updateHelmet(helmet.id, { buzzer_active: nextState });
+      setHelmets(helmets.map((h) => (h.id === helmet.id ? updated : h)));
+      toast.success(nextState ? `🔔 Evacuation buzzer sent to ${helmet.helmet_code}!` : `🔇 Buzzer silenced for ${helmet.helmet_code}.`);
+    } catch {
+      toast.error('Run supabase/ADD_BUZZER_SUPPORT.sql in Supabase SQL Editor first to enable remote buzzer control.');
+    }
+  };
+
+  const handleDeleteHelmet = async (helmet: Helmet) => {
+    if (!isSupabaseConfigured() || demoMode) {
+      setHelmets(helmets.filter((h) => h.id !== helmet.id));
+      toast.success(`Removed ${helmet.helmet_code}.`);
+      return;
+    }
+    try {
+      await deleteHelmet(helmet.id);
+      setHelmets(helmets.filter((h) => h.id !== helmet.id));
+      toast.success(`Removed ${helmet.helmet_code} from database.`);
+    } catch (err) {
+      console.error('[MINEGUARD] Error deleting helmet:', err);
+      toast.error('Failed to delete device.');
+    }
   };
 
   return (
@@ -183,21 +220,51 @@ export default function DeviceManagement() {
                     </td>
 
                     <td className="py-4 px-2 text-right">
-                      {pairedWorker ? (
-                        <Link
-                          to={`/workers/${pairedWorker.id}`}
-                          className="font-medium text-blue-400 hover:text-blue-300 transition-colors"
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => handleToggleBuzzer(h)}
+                          className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            h.buzzer_active
+                              ? 'bg-rose-600 text-white animate-pulse'
+                              : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                          }`}
+                          title={h.buzzer_active ? 'Silence Helmet Buzzer' : 'Ring Helmet Buzzer'}
                         >
-                          View Details
-                        </Link>
-                      ) : (
-                        <Link
-                          to="/monitoring"
-                          className="font-medium text-blue-400 hover:text-blue-300 transition-colors"
+                          {h.buzzer_active ? (
+                            <>
+                              <VolumeX className="h-3.5 w-3.5" />
+                              Stop Buzzer
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3.5 w-3.5 text-amber-400" />
+                              Buzz
+                            </>
+                          )}
+                        </button>
+                        {pairedWorker ? (
+                          <Link
+                            to={`/workers/${pairedWorker.id}`}
+                            className="font-medium text-blue-400 hover:text-blue-300 transition-colors"
+                          >
+                            View Details
+                          </Link>
+                        ) : (
+                          <Link
+                            to="/monitoring"
+                            className="font-medium text-blue-400 hover:text-blue-300 transition-colors"
+                          >
+                            View Details
+                          </Link>
+                        )}
+                        <button
+                          onClick={() => handleDeleteHelmet(h)}
+                          className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
+                          title={`Delete ${h.helmet_code}`}
                         >
-                          View Details
-                        </Link>
-                      )}
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

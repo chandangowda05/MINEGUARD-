@@ -25,28 +25,24 @@ CREATE POLICY "Public anon access on geofence_events" ON geofence_events FOR ALL
 CREATE POLICY "Public anon access on worker_activity" ON worker_activity FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Public anon access on system_settings" ON system_settings FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
--- 3. INSERT HARDWARE HELMETS
-INSERT INTO helmets (id, helmet_code, esp32_device_id, is_online, last_seen)
+-- 3. KEEP ONLY THE SINGLE REAL HARDWARE HELMET (HLMT-101) AND REMOVE DUPLICATES
+DELETE FROM helmets WHERE id <> 'a1111111-1111-1111-1111-111111111111';
+INSERT INTO helmets (id, helmet_code, esp32_device_id, worker_id, is_online, last_seen)
 VALUES
-  ('a1111111-1111-1111-1111-111111111111', 'HLMT-101', 'ESP32-MINE-01', TRUE, NOW()),
-  ('a2222222-2222-2222-2222-222222222222', 'HLMT-102', 'ESP32-MINE-02', TRUE, NOW()),
-  ('a3333333-3333-3333-3333-333333333333', 'HLMT-103', 'ESP32-MINE-03', TRUE, NOW()),
-  ('a4444444-4444-4444-4444-444444444444', 'HLMT-104', 'ESP32-MINE-04', TRUE, NOW()),
-  ('a5555555-5555-5555-5555-555555555555', 'HLMT-105', 'ESP32-MINE-05', FALSE, NOW() - INTERVAL '3 hours')
+  ('a1111111-1111-1111-1111-111111111111', 'HLMT-101', 'ESP32-NODE-01', 'b1111111-1111-1111-1111-111111111111', TRUE, NOW())
 ON CONFLICT (id) DO UPDATE 
 SET is_online = EXCLUDED.is_online,
+    worker_id = EXCLUDED.worker_id,
     last_seen = NOW();
 
--- 4. INSERT WORKERS (using lowercase 'safe' to satisfy status check constraint)
+-- 4. KEEP ONLY THE SINGLE ASSIGNED WORKER AND REMOVE DUPLICATES
+DELETE FROM workers WHERE id <> 'b1111111-1111-1111-1111-111111111111';
 INSERT INTO workers (id, worker_code, full_name, assigned_helmet_id, mining_zone, status)
 VALUES
-  ('b1111111-1111-1111-1111-111111111111', 'MG-W01', 'Rajesh Sharma', 'a1111111-1111-1111-1111-111111111111', 'Shaft 4B - Deep Extraction', 'safe'),
-  ('b2222222-2222-2222-2222-222222222222', 'MG-W02', 'Vikram Patel', 'a2222222-2222-2222-2222-222222222222', 'Tunnel 7 - Vent Zone', 'safe'),
-  ('b3333333-3333-3333-3333-333333333333', 'MG-W03', 'Anil Kumar', 'a3333333-3333-3333-3333-333333333333', 'North Face - Drill Zone', 'safe'),
-  ('b4444444-4444-4444-4444-444444444444', 'MG-W04', 'Suresh Raina', 'a4444444-4444-4444-4444-444444444444', 'East Gallery - Haulage', 'safe'),
-  ('b5555555-5555-5555-5555-555555555555', 'MG-W05', 'Manoj Singh', 'a5555555-5555-5555-5555-555555555555', 'Sub-Level 2 - Maintenance', 'safe')
+  ('b1111111-1111-1111-1111-111111111111', 'MG-W01', 'soldier', 'a1111111-1111-1111-1111-111111111111', 'Shaft 4B - Deep Extraction', 'safe')
 ON CONFLICT (id) DO UPDATE 
 SET status = EXCLUDED.status,
+    assigned_helmet_id = EXCLUDED.assigned_helmet_id,
     mining_zone = EXCLUDED.mining_zone;
 
 -- 5. ENABLE REALTIME BROADCASTING
@@ -83,7 +79,7 @@ BEFORE INSERT ON alerts
 FOR EACH ROW
 EXECUTE FUNCTION set_alert_worker_id();
 
--- 7. ENSURE SENSOR_READINGS HAS ALL MPU-6050 MOTION COLUMNS
+-- 7. ENSURE SENSOR_READINGS HAS ALL MPU-6050 MOTION COLUMNS & BUZZER STATE
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS accel_x FLOAT;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS accel_y FLOAT;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS accel_z FLOAT;
@@ -91,6 +87,8 @@ ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS gyro_x FLOAT;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS gyro_y FLOAT;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS gyro_z FLOAT;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS movement_status TEXT;
+ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS buzzer_active BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE helmets ADD COLUMN IF NOT EXISTS buzzer_active BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 8. RESOLVE OLD LINGERING TEST ALERTS
 UPDATE alerts SET resolved = TRUE WHERE resolved = FALSE;

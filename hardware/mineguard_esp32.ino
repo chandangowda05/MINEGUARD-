@@ -1,34 +1,38 @@
 /*
  * ============================================================================
- * MINEGUARD - STEP 5: NEO-6M GPS SATELLITE LOCALIZATION & FULL SENSOR FUSION
- * Combined with: MPU-6050 (Direct I2C) + MQ-2 + MQ-7 + MQ-135 + DHT11 + SOS Button
+ * MINEGUARD - FULL SMART HELMET FIRMWARE (ALL SENSORS + LOUD 2-PIN BUZZER)
+ * Sensors: GPS + MPU-6050 + MQ-2 + MQ-7 + MQ-135 + DHT11 + SOS + 2-Pin Buzzer
  * ============================================================================
- * 
+ *
  * COMPLETE WIRING GUIDE:
  * ----------------------------------------------------------------------------
- * 1. NEO-6M GPS MODULE (HardwareSerial 2):
+ * 1. 2-PIN BUZZER (LOUD ALERT SIREN):
+ *    - (+) Positive / Red Wire     ──► ESP32 GPIO 26
+ *    - (-) Negative / Orange Wire  ──► ESP32 GND
+ *
+ * 2. NEO-6M GPS MODULE (HardwareSerial 2):
  *    - VCC   ──► ESP32 VIN (5V)
  *    - GND   ──► ESP32 GND
  *    - TX    ──► ESP32 GPIO 16 (RX2)
  *    - RX    ──► ESP32 GPIO 17 (TX2)
  *
- * 2. MPU-6050 / GY-521 (6-DOF IMU):
+ * 3. MPU-6050 / GY-521 (6-DOF IMU):
  *    - VCC   ──► ESP32 VIN (5V)
  *    - GND   ──► ESP32 GND
  *    - SCL   ──► ESP32 GPIO 22
  *    - SDA   ──► ESP32 GPIO 21
- *    - AD0   ──► Leave unconnected or GND (0x68)
+ *    - AD0   ──► Leave open OR connect to GND
  *
- * 3. DHT11 (Temperature & Humidity):
+ * 4. DHT11 (Temperature & Humidity):
  *    - VCC   ──► ESP32 3.3V
  *    - GND   ──► ESP32 GND
  *    - DATA  ──► ESP32 GPIO 4
  *
- * 4. EMERGENCY SOS PUSH BUTTON:
+ * 5. EMERGENCY SOS PUSH BUTTON:
  *    - Leg 1 ──► ESP32 GPIO 27 (Active LOW with internal Pullup)
  *    - Leg 2 ──► ESP32 GND
  *
- * 5. GAS SENSORS (Analog ADC1 Channels):
+ * 6. GAS SENSORS (Analog ADC1 Channels):
  *    - MQ-2 AO   ──► ESP32 GPIO 34 | VCC -> VIN (5V) | GND -> GND
  *    - MQ-7 AO   ──► ESP32 GPIO 35 | VCC -> VIN (5V) | GND -> GND
  *    - MQ-135 AO ──► ESP32 GPIO 32 | VCC -> VIN (5V) | GND -> GND
@@ -48,7 +52,7 @@
 #include <DHT.h>
 
 // ----------------------------------------------------------------------------
-// 1. CONFIGURATION
+// 1. WIFI & SUPABASE CONFIGURATION
 // ----------------------------------------------------------------------------
 const char* WIFI_SSID     = "Samsung s24";
 const char* WIFI_PASSWORD = "88888888";
@@ -56,16 +60,18 @@ const char* WIFI_PASSWORD = "88888888";
 const char* SUPABASE_READINGS_URL  = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/sensor_readings";
 const char* SUPABASE_LOCATIONS_URL = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/worker_locations";
 const char* SUPABASE_ALERTS_URL    = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/alerts";
+const char* SUPABASE_HELMET_URL    = "https://nfmziyqvklujuauostug.supabase.co/rest/v1/helmets";
 const char* SUPABASE_KEY           = "sb_publishable_gljiKHnXWIDfaIiChuyA1A_9YYqJLUM";
 
 const char* HELMET_UUID  = "a1111111-1111-1111-1111-111111111111"; // HLMT-101
-const char* WORKER_UUID  = "b1111111-1111-1111-1111-111111111111"; // Rajesh Sharma
+const char* WORKER_UUID  = "b1111111-1111-1111-1111-111111111111"; // soldier
 
 // ----------------------------------------------------------------------------
 // 2. PIN DEFINITIONS
 // ----------------------------------------------------------------------------
 #define DHT_PIN          4
 #define DHT_TYPE         DHT11
+#define BUZZER_PIN       26   // 2-Pin Buzzer (+) -> GPIO 26, (-) -> GND
 #define SOS_BUTTON_PIN   27
 #define MQ2_PIN          34
 #define MQ7_PIN          35
@@ -75,6 +81,9 @@ const char* WORKER_UUID  = "b1111111-1111-1111-1111-111111111111"; // Rajesh Sha
 #define GPS_RX_PIN       16   // Connect to GPS TX
 #define GPS_TX_PIN       17   // Connect to GPS RX
 
+// Set to true ONLY if your buzzer is a PASSIVE piezo (only makes soft clicks with false)
+const bool PASSIVE_BUZZER = false;
+
 DHT dht(DHT_PIN, DHT_TYPE);
 TinyGPSPlus gps;
 HardwareSerial gpsSerial(2);
@@ -83,17 +92,74 @@ bool mpuReady = false;
 uint8_t detectedMpuAddress = 0;
 unsigned long lastMpuRetry = 0;
 unsigned long lastSend = 0;
+unsigned long lastAlertPoll = 0;
 const unsigned long SEND_INTERVAL = 4000;
+const unsigned long ALERT_POLL_INTERVAL = 2000;
 
 // Button debounce state
 unsigned long buttonPressStartTime = 0;
 bool buttonBeingHeld = false;
 bool alertAlreadySent = false;
 
-// Fall Detection State Machine
+// Fall Detection & Gas State Machine
 bool freeFallDetected = false;
 unsigned long freeFallStartTime = 0;
 unsigned long lastFallAlertSent = 0;
+unsigned long lastHazardAlertTime = 0;
+
+// High-Capacity Thresholds (No false alerts in normal room air)
+const int MQ2_CRITICAL_RAW_THRESHOLD = 2800;
+const int MQ7_CRITICAL_RAW_THRESHOLD = 3600;
+const float TEMP_CRITICAL_THRESHOLD  = 45.0;
+
+// Buzzer Alarm State
+bool remoteBuzzerActive = false;
+bool supabaseAlertActive = false;
+unsigned long localAlarmUntil = 0;
+unsigned long lastBeepToggle = 0;
+bool beepPhaseOn = false;
+
+void setBuzzerHardware(bool on) {
+  if (on) {
+    if (PASSIVE_BUZZER) {
+      tone(BUZZER_PIN, 2700);
+    } else {
+      digitalWrite(BUZZER_PIN, HIGH);
+    }
+  } else {
+    if (PASSIVE_BUZZER) {
+      noTone(BUZZER_PIN);
+    }
+    digitalWrite(BUZZER_PIN, LOW);
+  }
+}
+
+void playLoudAlertBurst(int count) {
+  for (int i = 0; i < count; i++) {
+    setBuzzerHardware(true);
+    delay(350);
+    setBuzzerHardware(false);
+    if (i < count - 1) delay(120);
+  }
+}
+
+void updateLoudAlertSiren(bool alarmActive) {
+  if (!alarmActive) {
+    if (beepPhaseOn) {
+      beepPhaseOn = false;
+      setBuzzerHardware(false);
+    }
+    return;
+  }
+
+  unsigned long now = millis();
+  unsigned long phaseDuration = beepPhaseOn ? 550 : 120;
+  if (now - lastBeepToggle >= phaseDuration) {
+    lastBeepToggle = now;
+    beepPhaseOn = !beepPhaseOn;
+    setBuzzerHardware(beepPhaseOn);
+  }
+}
 
 float calculateCoPpm(int rawAdc) {
   if (rawAdc <= 600) return 2.0;
@@ -123,6 +189,9 @@ void connectWiFi() {
     Serial.println("\n[WiFi] CONNECTED SUCCESSFULLY!");
     Serial.print("[WiFi] IP: ");
     Serial.println(WiFi.localIP());
+    setBuzzerHardware(true);
+    delay(120);
+    setBuzzerHardware(false);
   } else {
     Serial.println("\n[WiFi] Connection FAILED!");
     Serial.println("⚠️  CRITICAL: Hotspot must be set to '2.4 GHz' band in phone settings.");
@@ -148,16 +217,16 @@ bool probeAndWakeMPU() {
   }
 
   Wire.beginTransmission(detectedMpuAddress);
-  Wire.write(0x6B); // Wake up
+  Wire.write(0x6B);
   Wire.write(0x00);
   Wire.endTransmission();
 
   Wire.beginTransmission(detectedMpuAddress);
-  Wire.write(0x1C); Wire.write(0x10); // ±8g
+  Wire.write(0x1C); Wire.write(0x10);
   Wire.endTransmission();
 
   Wire.beginTransmission(detectedMpuAddress);
-  Wire.write(0x1B); Wire.write(0x08); // ±500 deg/s
+  Wire.write(0x1B); Wire.write(0x08);
   Wire.endTransmission();
 
   mpuReady = true;
@@ -193,7 +262,11 @@ bool readMPUData(float &ax, float &ay, float &az, float &gx, float &gy, float &g
 }
 
 void sendAlert(const char* alertType, const char* severity, const char* description, double lat, double lng) {
-  Serial.printf("\n🚨 [ALERT: %s] Transmitting...\n", alertType);
+  Serial.printf("\n🚨 [ALERT: %s] Sounding Loud Buzzer & Transmitting to Supabase...\n", alertType);
+  playLoudAlertBurst(3);
+  localAlarmUntil = millis() + 10000;
+  supabaseAlertActive = true;
+
   HTTPClient http;
   http.begin(SUPABASE_ALERTS_URL);
   http.addHeader("Content-Type", "application/json");
@@ -202,15 +275,15 @@ void sendAlert(const char* alertType, const char* severity, const char* descript
   http.addHeader("Prefer", "return=minimal");
 
   StaticJsonDocument<512> doc;
-  doc["helmet_id"]   = HELMET_UUID;
-  doc["worker_id"]   = WORKER_UUID;
-  doc["alert_type"]  = alertType;
-  doc["severity"]    = severity;
-  doc["description"] = description;
-  doc["latitude"]    = lat;
-  doc["longitude"]   = lng;
+  doc["helmet_id"]    = HELMET_UUID;
+  doc["worker_id"]    = WORKER_UUID;
+  doc["alert_type"]   = alertType;
+  doc["severity"]     = severity;
+  doc["description"]  = description;
+  doc["latitude"]     = lat;
+  doc["longitude"]    = lng;
   doc["acknowledged"] = false;
-  doc["resolved"]    = false;
+  doc["resolved"]     = false;
 
   String jsonString;
   serializeJson(doc, jsonString);
@@ -251,6 +324,53 @@ void sendGpsLocation(double lat, double lng) {
   http.end();
 }
 
+void pollSupabaseAlarmState() {
+  HTTPClient http;
+
+  String alertsUrl = String(SUPABASE_ALERTS_URL) + "?resolved=eq.false&select=id,alert_type&limit=1";
+  http.begin(alertsUrl);
+  http.addHeader("apikey", SUPABASE_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
+
+  int alertCode = http.GET();
+  if (alertCode == 200) {
+    String payload = http.getString();
+    StaticJsonDocument<256> doc;
+    if (!deserializeJson(doc, payload) && doc.is<JsonArray>()) {
+      bool hasActiveAlert = doc.size() > 0;
+      if (hasActiveAlert && !supabaseAlertActive) {
+        const char* aType = doc[0]["alert_type"] | "ALERT";
+        Serial.printf("🚨 [SUPABASE ALERT ACTIVE: %s] Triggering LOUD Helmet Siren!\n", aType);
+      } else if (!hasActiveAlert && supabaseAlertActive) {
+        Serial.println("✅ [ALERT RESOLVED] Silencing alert siren.");
+      }
+      supabaseAlertActive = hasActiveAlert;
+    }
+  }
+  http.end();
+
+  String helmetUrl = String(SUPABASE_HELMET_URL) + "?id=eq." + HELMET_UUID + "&select=buzzer_active";
+  http.begin(helmetUrl);
+  http.addHeader("apikey", SUPABASE_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
+
+  int helmetCode = http.GET();
+  if (helmetCode == 200) {
+    String payload = http.getString();
+    StaticJsonDocument<256> doc;
+    if (!deserializeJson(doc, payload) && doc.is<JsonArray>() && doc.size() > 0) {
+      bool shouldBuzz = doc[0]["buzzer_active"] | false;
+      if (shouldBuzz != remoteBuzzerActive) {
+        remoteBuzzerActive = shouldBuzz;
+        Serial.println(remoteBuzzerActive
+          ? "🔔 [REMOTE BUZZER] Control room triggered helmet siren!"
+          : "🔇 [REMOTE BUZZER] Control room silenced helmet siren.");
+      }
+    }
+  }
+  http.end();
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
@@ -258,6 +378,12 @@ void setup() {
   Serial.println("\n============================================================");
   Serial.println("  MINEGUARD - SMART SAFETY HELMET FIRMWARE READY            ");
   Serial.println("============================================================");
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  setBuzzerHardware(false);
+  setBuzzerHardware(true); delay(120); setBuzzerHardware(false); delay(100);
+  setBuzzerHardware(true); delay(120); setBuzzerHardware(false);
+  Serial.printf("[OK] 2-Pin Buzzer initialized on GPIO %d\n", BUZZER_PIN);
 
   pinMode(SOS_BUTTON_PIN, INPUT_PULLUP);
   pinMode(MQ2_PIN, INPUT);
@@ -280,6 +406,7 @@ void loop() {
   }
 
   if (WiFi.status() != WL_CONNECTED) {
+    setBuzzerHardware(false);
     connectWiFi();
     delay(2000);
     return;
@@ -290,10 +417,10 @@ void loop() {
     probeAndWakeMPU();
   }
 
-  double currentLat = gps.location.isValid() ? gps.location.lat() : 12.9598;
-  double currentLng = gps.location.isValid() ? gps.location.lng() : 78.2725;
+  double currentLat = gps.location.isValid() ? gps.location.lat() : 13.0161;
+  double currentLng = gps.location.isValid() ? gps.location.lng() : 77.7036;
 
-  // 1. SOS Button
+  // 1. SOS Button + Instant Loud Siren
   if (digitalRead(SOS_BUTTON_PIN) == LOW) {
     if (!buttonBeingHeld) {
       buttonBeingHeld = true;
@@ -309,7 +436,7 @@ void loop() {
     alertAlreadySent = false;
   }
 
-  // 2. Read MPU-6050
+  // 2. Read MPU-6050 + Fall/Impact Loud Siren
   float ax = 0, ay = 0, az = 0;
   float gx = 0, gy = 0, gz = 0;
   String movementStatus = "Stationary";
@@ -345,7 +472,16 @@ void loop() {
     }
   }
 
-  // 3. Periodic Telemetry (Every 4 seconds)
+  // 3. Fast Supabase Alert Polling (every 2 seconds)
+  if (millis() - lastAlertPoll >= ALERT_POLL_INTERVAL) {
+    lastAlertPoll = millis();
+    pollSupabaseAlarmState();
+  }
+
+  bool alarmNow = supabaseAlertActive || remoteBuzzerActive || (millis() < localAlarmUntil);
+  updateLoudAlertSiren(alarmNow);
+
+  // 4. Periodic Sensor Telemetry (Every 4 seconds)
   if (millis() - lastSend >= SEND_INTERVAL) {
     lastSend = millis();
 
@@ -360,10 +496,23 @@ void loop() {
     int mq135Raw = analogRead(MQ135_PIN);
     float mq7Ppm = calculateCoPpm(mq7Raw);
 
-    Serial.printf("[TELEMETRY] Temp: %.1f C | Hum: %.1f %% | MQ2: %d | MQ7: %d (%.1f ppm) | Accel: X=%.2f Y=%.2f Z=%.2f | GPS: (%.4f, %.4f) Sats: %d\n",
-                  temperature, humidity, mq2Raw, mq7Raw, mq7Ppm, ax, ay, az, currentLat, currentLng, gps.satellites.value());
+    if (millis() > 90000 && (millis() - lastHazardAlertTime > 60000)) {
+      if (mq2Raw >= MQ2_CRITICAL_RAW_THRESHOLD) {
+        lastHazardAlertTime = millis();
+        sendAlert("HAZARDOUS_GAS", "CRITICAL", "High Methane / Smoke gas detected by MQ-2 sensor!", currentLat, currentLng);
+      } else if (mq7Raw >= MQ7_CRITICAL_RAW_THRESHOLD) {
+        lastHazardAlertTime = millis();
+        sendAlert("CARBON_MONOXIDE", "CRITICAL", "High Carbon Monoxide level detected by MQ-7 sensor!", currentLat, currentLng);
+      } else if (temperature >= TEMP_CRITICAL_THRESHOLD) {
+        lastHazardAlertTime = millis();
+        sendAlert("HIGH_TEMPERATURE", "HIGH", "Extreme ambient heat detected in mine shaft!", currentLat, currentLng);
+      }
+    }
 
-    // Push Telemetry to Supabase
+    alarmNow = supabaseAlertActive || remoteBuzzerActive || (millis() < localAlarmUntil);
+    Serial.printf("[TELEMETRY] Temp: %.1f C | Hum: %.1f %% | MQ2: %d | MQ7: %d (%.1f ppm) | Accel: X=%.2f Y=%.2f Z=%.2f | GPS: (%.4f, %.4f) | Buzzer: %s\n",
+                  temperature, humidity, mq2Raw, mq7Raw, mq7Ppm, ax, ay, az, currentLat, currentLng, alarmNow ? "LOUD ALARM" : "OFF");
+
     HTTPClient http;
     http.begin(SUPABASE_READINGS_URL);
     http.addHeader("Content-Type", "application/json");
@@ -385,16 +534,26 @@ void loop() {
     doc["gyro_y"]          = serialized(String(gy, 2));
     doc["gyro_z"]          = serialized(String(gz, 2));
     doc["movement_status"] = movementStatus;
+    doc["buzzer_active"]   = alarmNow;
 
     String jsonString;
     serializeJson(doc, jsonString);
     int httpCode = http.POST(jsonString);
+
+    if (httpCode == 400) {
+      doc.remove("buzzer_active");
+      jsonString = "";
+      serializeJson(doc, jsonString);
+      httpCode = http.POST(jsonString);
+    }
+
     if (httpCode >= 200 && httpCode < 300) {
       Serial.println("[OK] Telemetry pushed to Supabase.");
+    } else {
+      Serial.printf("[WARN] Telemetry push HTTP %d\n", httpCode);
     }
     http.end();
 
-    // Push Live GPS Location to worker_locations
     sendGpsLocation(currentLat, currentLng);
   }
 

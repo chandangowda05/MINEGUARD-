@@ -13,6 +13,7 @@ export interface SensorReading {
   gyro_y: number | null;
   gyro_z: number | null;
   movement_status: string | null;
+  buzzer_active?: boolean | null;
   created_at: string;
 }
 

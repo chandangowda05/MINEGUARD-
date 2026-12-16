@@ -22,6 +22,7 @@ export interface Helmet {
   esp32_device_id: string | null;
   worker_id: string | null;
   is_online: boolean;
+  buzzer_active?: boolean;
   last_seen: string | null;
   created_at: string;
 }
