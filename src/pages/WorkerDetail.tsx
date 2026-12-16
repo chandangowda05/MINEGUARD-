@@ -26,7 +26,7 @@ import { DEMO_WORKERS, DEMO_HELMETS, DEMO_ALERTS, generateDemoSensorHistory } fr
 import { isSupabaseConfigured } from '../services/supabase';
 import { useAppContext } from '../context/AppContext';
 import { DEFAULT_THRESHOLDS } from '../config/constants';
-import { getTemperatureStatus, getHumidityStatus, getMQ3Status, getMQ7Status } from '../utils/thresholdUtils';
+import { getTemperatureStatus, getHumidityStatus, getMQ3Status, getMQ7Status, getMQ135Status } from '../utils/thresholdUtils';
 import type { Worker, Helmet, Alert, SensorReading } from '../types';
 
 export default function WorkerDetail() {
@@ -158,7 +158,7 @@ export default function WorkerDetail() {
           <Radio className="h-4 w-4 text-cyan-400" /> Current Helmet Biometric & Environmental Readings
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <SensorCard
             label="Temperature"
             value={reading?.temperature ?? '--'}
@@ -189,6 +189,14 @@ export default function WorkerDetail() {
             unit="ppm"
             status={getMQ7Status(reading?.mq7_ppm, DEFAULT_THRESHOLDS)}
             icon={<Flame className="h-5 w-5 text-orange-400" />}
+            lastUpdated={reading?.created_at}
+          />
+          <SensorCard
+            label="MQ-135 Air Quality"
+            value={reading?.mq135_raw ?? '--'}
+            unit="Raw"
+            status={getMQ135Status(reading?.mq135_raw, DEFAULT_THRESHOLDS)}
+            icon={<Radio className="h-5 w-5 text-emerald-400" />}
             lastUpdated={reading?.created_at}
           />
         </div>

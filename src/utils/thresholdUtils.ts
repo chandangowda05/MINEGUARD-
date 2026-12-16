@@ -40,6 +40,17 @@ export function getMQ7Status(
   return getSensorStatus(value, thresholds.mq7_warning, thresholds.mq7_critical);
 }
 
+export function getMQ135Status(
+  value: number | null | undefined,
+  thresholds: SensorThresholds = DEFAULT_THRESHOLDS
+): SensorStatus {
+  return getSensorStatus(
+    value,
+    thresholds.mq135_warning ?? DEFAULT_THRESHOLDS.mq135_warning ?? 2600,
+    thresholds.mq135_critical ?? DEFAULT_THRESHOLDS.mq135_critical ?? 3600
+  );
+}
+
 export function getMovementStatus(
   accelX: number | null,
   accelY: number | null,

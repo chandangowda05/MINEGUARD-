@@ -46,6 +46,7 @@ import {
   getHumidityStatus,
   getMQ3Status,
   getMQ7Status,
+  getMQ135Status,
 } from '../utils/thresholdUtils';
 import type { Worker, Helmet, Geofence, SensorReading } from '../types';
 
@@ -328,7 +329,7 @@ export default function Overview() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
           {/* Temperature */}
           <div className="navy-card p-4">
             <div className="flex items-center justify-between text-rose-400 mb-2">
@@ -382,6 +383,20 @@ export default function Overview() {
             </div>
             <div className="text-[10px] text-emerald-400 mt-1 font-medium">
               {primaryReading?.mq7_ppm != null ? getMQ7Status(primaryReading.mq7_ppm) : 'Awaiting Hardware'}
+            </div>
+          </div>
+
+          {/* MQ-135 Air Quality */}
+          <div className="navy-card p-4">
+            <div className="flex items-center justify-between text-emerald-400 mb-2">
+              <span className="text-xs font-semibold text-slate-400">MQ-135 Air Quality</span>
+              <Wind className="h-4 w-4" />
+            </div>
+            <div className="text-2xl font-black text-white">
+              {primaryReading?.mq135_raw != null ? primaryReading.mq135_raw : '--'} <span className="text-xs font-normal text-slate-400">Raw</span>
+            </div>
+            <div className="text-[10px] text-emerald-400 mt-1 font-medium">
+              {primaryReading?.mq135_raw != null ? getMQ135Status(primaryReading.mq135_raw) : 'Awaiting Hardware'}
             </div>
           </div>
 

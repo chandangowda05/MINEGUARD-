@@ -310,6 +310,7 @@ export function generateDemoSensorReading(helmetId: string): SensorReading {
     mq3_raw: Math.round(mq3Base + jitter(50)),
     mq7_raw: Math.round(mq7Base * 15 + jitter(40)),
     mq7_ppm: parseFloat((mq7Base + jitter(4)).toFixed(1)),
+    mq135_raw: Math.round((isDangerWorker ? 3100 : isWarningWorker ? 2450 : 1200) + jitter(60)),
     accel_x: parseFloat((jitter(0.4)).toFixed(2)),
     accel_y: parseFloat((jitter(0.4)).toFixed(2)),
     accel_z: parseFloat((9.8 + jitter(0.5)).toFixed(2)),

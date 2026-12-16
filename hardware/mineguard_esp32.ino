@@ -115,9 +115,12 @@ unsigned long lastFallAlertSent = 0;
 unsigned long lastHazardAlertTime = 0;
 
 // High-Capacity Thresholds (No false alerts in normal room air)
-const int MQ2_CRITICAL_RAW_THRESHOLD = 2800;
-const int MQ7_CRITICAL_RAW_THRESHOLD = 3600;
-const float TEMP_CRITICAL_THRESHOLD  = 45.0;
+const bool ENABLE_AUTO_GAS_ALERTS      = false;
+const int MQ2_CRITICAL_RAW_THRESHOLD   = 2800;
+const int MQ7_CRITICAL_RAW_THRESHOLD   = 4050;
+const int MQ135_CRITICAL_RAW_THRESHOLD = 3600;
+const float TEMP_CRITICAL_THRESHOLD    = 45.0;
+int mq7Baseline = 3900;
 
 // Buzzer Alarm State
 bool remoteBuzzerActive = false;
@@ -180,11 +183,21 @@ void updateLoudAlertSiren(bool alarmActive) {
   tone(BUZZER_PIN, freq);
 }
 
+void calibrateMq7Baseline() {
+  long sum = 0;
+  for (int i = 0; i < 10; i++) {
+    sum += analogRead(MQ7_PIN);
+    delay(30);
+  }
+  mq7Baseline = (int)(sum / 10);
+  Serial.printf("[OK] MQ-7 room-air baseline calibrated at raw ADC: %d\n", mq7Baseline);
+}
+
 float calculateCoPpm(int rawAdc) {
-  if (rawAdc <= 600) return 2.0;
-  float ppm = ((float)(rawAdc - 600) / 3495.0) * 80.0;
-  if (ppm < 1.0) ppm = 1.0;
-  if (ppm > 300.0) ppm = 300.0;
+  int delta = rawAdc - mq7Baseline;
+  if (delta <= 25) return 3.5;
+  float ppm = 3.5 + ((float)delta / 400.0) * 120.0;
+  if (ppm > 500.0) ppm = 500.0;
   return ppm;
 }
 
@@ -407,6 +420,7 @@ void setup() {
   pinMode(MQ7_PIN, INPUT);
   pinMode(MQ135_PIN, INPUT);
   analogReadResolution(12);
+  calibrateMq7Baseline();
 
   dht.begin();
   probeAndWakeMPU();
@@ -515,12 +529,15 @@ void loop() {
     float mq7Ppm = calculateCoPpm(mq7Raw);
 
     if (millis() > 90000 && (millis() - lastHazardAlertTime > 60000)) {
-      if (mq2Raw >= MQ2_CRITICAL_RAW_THRESHOLD) {
+      if (ENABLE_AUTO_GAS_ALERTS && mq2Raw >= MQ2_CRITICAL_RAW_THRESHOLD) {
         lastHazardAlertTime = millis();
         sendAlert("HAZARDOUS_GAS", "CRITICAL", "High Methane / Smoke gas detected by MQ-2 sensor!", currentLat, currentLng);
-      } else if (mq7Raw >= MQ7_CRITICAL_RAW_THRESHOLD) {
+      } else if (ENABLE_AUTO_GAS_ALERTS && mq7Raw >= MQ7_CRITICAL_RAW_THRESHOLD) {
         lastHazardAlertTime = millis();
         sendAlert("CARBON_MONOXIDE", "CRITICAL", "High Carbon Monoxide level detected by MQ-7 sensor!", currentLat, currentLng);
+      } else if (ENABLE_AUTO_GAS_ALERTS && mq135Raw >= MQ135_CRITICAL_RAW_THRESHOLD) {
+        lastHazardAlertTime = millis();
+        sendAlert("HAZARDOUS_GAS", "HIGH", "High Ammonia / NOx / Toxic fumes detected by MQ-135 Air Quality sensor!", currentLat, currentLng);
       } else if (temperature >= TEMP_CRITICAL_THRESHOLD) {
         lastHazardAlertTime = millis();
         sendAlert("HIGH_TEMPERATURE", "HIGH", "Extreme ambient heat detected in mine shaft!", currentLat, currentLng);
@@ -528,8 +545,8 @@ void loop() {
     }
 
     alarmNow = supabaseAlertActive || remoteBuzzerActive || (millis() < localAlarmUntil);
-    Serial.printf("[TELEMETRY] Temp: %.1f C | Hum: %.1f %% | MQ2: %d | MQ7: %d (%.1f ppm) | Accel: X=%.2f Y=%.2f Z=%.2f | GPS: (%.4f, %.4f) | Buzzer: %s\n",
-                  temperature, humidity, mq2Raw, mq7Raw, mq7Ppm, ax, ay, az, currentLat, currentLng, alarmNow ? "LOUD ALARM" : "OFF");
+    Serial.printf("[TELEMETRY] Temp: %.1f C | Hum: %.1f %% | MQ2: %d | MQ7: %d (%.1f ppm) | MQ135: %d | Accel: X=%.2f Y=%.2f Z=%.2f | GPS: (%.4f, %.4f) | Buzzer: %s\n",
+                  temperature, humidity, mq2Raw, mq7Raw, mq7Ppm, mq135Raw, ax, ay, az, currentLat, currentLng, alarmNow ? "AMBULANCE SIREN" : "OFF");
 
     HTTPClient http;
     http.begin(SUPABASE_READINGS_URL);
@@ -545,6 +562,7 @@ void loop() {
     doc["mq3_raw"]         = mq2Raw;
     doc["mq7_raw"]         = mq7Raw;
     doc["mq7_ppm"]         = serialized(String(mq7Ppm, 1));
+    doc["mq135_raw"]       = mq135Raw;
     doc["accel_x"]         = serialized(String(ax, 2));
     doc["accel_y"]         = serialized(String(ay, 2));
     doc["accel_z"]         = serialized(String(az, 2));
@@ -560,6 +578,7 @@ void loop() {
 
     if (httpCode == 400) {
       doc.remove("buzzer_active");
+      doc.remove("mq135_raw");
       jsonString = "";
       serializeJson(doc, jsonString);
       httpCode = http.POST(jsonString);

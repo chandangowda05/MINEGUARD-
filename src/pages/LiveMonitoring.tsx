@@ -34,6 +34,7 @@ import {
   getHumidityStatus,
   getMQ3Status,
   getMQ7Status,
+  getMQ135Status,
   detectPossibleFall,
 } from '../utils/thresholdUtils';
 import type { Worker, Helmet, SensorThresholds, SensorReading } from '../types';
@@ -92,6 +93,7 @@ export default function LiveMonitoring() {
     mq3_raw: null,
     mq7_raw: null,
     mq7_ppm: null,
+    mq135_raw: null,
     accel_x: null,
     accel_y: null,
     accel_z: null,
@@ -136,6 +138,7 @@ export default function LiveMonitoring() {
   const humidityStatus = getHumidityStatus(reading.humidity, thresholds);
   const mq3Status = getMQ3Status(reading.mq3_raw, thresholds);
   const mq7Status = getMQ7Status(reading.mq7_ppm, thresholds);
+  const mq135Status = getMQ135Status(reading.mq135_raw, thresholds);
 
   const handleSaveThresholds = async () => {
     setThresholds(editingThresholds);
@@ -266,7 +269,7 @@ export default function LiveMonitoring() {
       </div>
 
       {/* Primary Sensor Matrices Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {/* Sensor A: DHT11 Temperature */}
         <div className={`rounded-lg border p-4 bg-[#161c2d] flex flex-col justify-between ${
           tempStatus === 'critical' ? 'border-red-500 shadow-lg shadow-red-950/40' :
@@ -477,6 +480,59 @@ export default function LiveMonitoring() {
           <div className="mt-4 pt-3 border-t border-slate-800/80 text-[11px] text-slate-400 flex justify-between">
             <span>Analog Pin: GPIO 35</span>
             <span>Calibrated: Yes</span>
+          </div>
+        </div>
+
+        {/* Sensor E: MQ-135 Air Quality Sensor (NH3, NOx, CO2 & Fumes) */}
+        <div className={`rounded-lg border p-4 bg-[#161c2d] flex flex-col justify-between ${
+          mq135Status === 'critical' ? 'border-red-500 shadow-lg shadow-red-950/40' :
+          mq135Status === 'warning' ? 'border-amber-500' : 'border-slate-800'
+        }`}>
+          <div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded bg-emerald-500/10 text-emerald-400">
+                  <Radio className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-200">MQ-135 Air Quality</h3>
+                  <p className="text-[11px] text-slate-500">NH3, NOx, CO2 & toxic fumes</p>
+                </div>
+              </div>
+              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                mq135Status === 'critical' ? 'bg-red-500/20 text-red-400' :
+                mq135Status === 'warning' ? 'bg-amber-500/20 text-amber-400' : 'bg-green-500/20 text-green-400'
+              }`}>
+                {mq135Status}
+              </span>
+            </div>
+
+            <div className="mt-4 flex items-baseline gap-2">
+              <span className="text-3xl font-black text-white">{reading.mq135_raw ?? '--'}</span>
+              <span className="text-sm text-slate-400">Raw AQI (12-bit)</span>
+            </div>
+
+            <div className="mt-3">
+              <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                <span>0</span>
+                <span className="text-amber-400">Warn: {thresholds.mq135_warning ?? 2600}</span>
+                <span className="text-red-400">Crit: {thresholds.mq135_critical ?? 3600}</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden flex">
+                <div
+                  className={`h-full transition-all duration-500 ${
+                    mq135Status === 'critical' ? 'bg-red-500' :
+                    mq135Status === 'warning' ? 'bg-amber-500' : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.min(100, ((reading.mq135_raw || 0) / 4095) * 100)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-slate-800/80 text-[11px] text-slate-400 flex justify-between">
+            <span>Analog Pin: GPIO 32</span>
+            <span>Pre-heat: Active</span>
           </div>
         </div>
       </div>

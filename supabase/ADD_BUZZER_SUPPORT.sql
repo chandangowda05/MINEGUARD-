@@ -8,9 +8,12 @@
 ALTER TABLE helmets
   ADD COLUMN IF NOT EXISTS buzzer_active BOOLEAN NOT NULL DEFAULT FALSE;
 
--- 2. Add buzzer telemetry state to sensor_readings (ESP32 -> Dashboard)
+-- 2. Add buzzer telemetry state & MQ-135 Air Quality column to sensor_readings
 ALTER TABLE sensor_readings
   ADD COLUMN IF NOT EXISTS buzzer_active BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE sensor_readings
+  ADD COLUMN IF NOT EXISTS mq135_raw FLOAT;
 
 -- 3. Remove duplicate / extra dummy devices & workers (keep only 1 hardware)
 DELETE FROM helmets WHERE id <> 'a1111111-1111-1111-1111-111111111111';

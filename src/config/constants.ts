@@ -16,6 +16,8 @@ export const DEFAULT_THRESHOLDS: SensorThresholds = {
   mq3_critical: 3600,
   mq7_warning: 250,
   mq7_critical: 450,
+  mq135_warning: 2600,
+  mq135_critical: 3600,
   inactivity_duration_seconds: 300,
   fall_impact_threshold: 25,
   movement_sensitivity: 1.5,
