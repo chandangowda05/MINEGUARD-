@@ -129,52 +129,45 @@ unsigned long lastBeepToggle = 0;
 bool beepPhaseOn = false;
 
 // ----------------------------------------------------------------------------
-// LOUD AMBULANCE SIREN ENGINE (WEE-WOO Dual-Tone + Fast Yelp)
+// LOUD PASSIVE/ACTIVE BUZZER AMBULANCE SIREN ENGINE (1.5 kHz <-> 2.9 kHz)
 // ----------------------------------------------------------------------------
-void setBuzzerHardware(bool on) {
-  if (on) {
-    digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LOW ? LOW : HIGH);
-  } else {
-    digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LOW ? HIGH : LOW);
-  }
+void stopBuzzerHardware() {
+  noTone(BUZZER_PIN);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LOW ? HIGH : LOW); // Keep PNP OFF & silent
 }
 
-// Plays one crisp cycle of Ambulance "WEE - WOO" siren (blocking, used on SOS/Startup)
+// Plays a loud rising-and-falling Ambulance Wail cycle (blocking, used on SOS/Startup)
 void playAmbulanceSirenCycle(int cycles) {
   for (int c = 0; c < cycles; c++) {
-    // "WEE" - High piercing pure tone (360ms solid loud)
-    setBuzzerHardware(true);
-    delay(360);
-
-    // "WOO" - Lower modulated 150 Hz growl tone (360ms at high 70% power)
-    unsigned long wooStart = millis();
-    while (millis() - wooStart < 360) {
-      setBuzzerHardware(true);
-      delayMicroseconds(4600);
-      setBuzzerHardware(false);
-      delayMicroseconds(2000);
+    // Rise: 1500 Hz -> 2900 Hz ("oooo-WEEEE")
+    for (int f = 1500; f <= 2900; f += 45) {
+      tone(BUZZER_PIN, f);
+      delay(10);
+    }
+    // Fall: 2900 Hz -> 1500 Hz ("WEEEE-oooo")
+    for (int f = 2900; f >= 1500; f -= 45) {
+      tone(BUZZER_PIN, f);
+      delay(10);
     }
   }
-  setBuzzerHardware(false);
+  stopBuzzerHardware();
 }
 
-// Alias for immediate alert trigger
 void playLoudAlertBurst(int count) {
   playAmbulanceSirenCycle(count);
 }
 
-// Non-blocking continuous Ambulance Siren ("WEE -> WOO -> WEE -> WOO -> YELP")
+// Non-blocking continuous loud Ambulance Siren Wail (1500 Hz <-> 2900 Hz)
 void updateLoudAlertSiren(bool alarmActive) {
   static bool wasActive = false;
-  static unsigned long lastCarrierUs = 0;
-  static bool carrierHigh = false;
+  static unsigned long lastToneUpdate = 0;
 
   if (!alarmActive) {
     if (wasActive || beepPhaseOn) {
       wasActive = false;
       beepPhaseOn = false;
-      carrierHigh = false;
-      setBuzzerHardware(false);
+      stopBuzzerHardware();
     }
     return;
   }
@@ -182,33 +175,19 @@ void updateLoudAlertSiren(bool alarmActive) {
   wasActive = true;
   beepPhaseOn = true;
 
-  // 1800ms repeating ambulance cadence:
-  //   0..380ms   : "WEE"  (Pure max-loudness solid tone)
-  // 380..760ms   : "WOO"  (150Hz low-pitched ambulance warble at 70% power)
-  // 760..1140ms  : "WEE"  (Pure max-loudness solid tone)
-  // 1140..1520ms : "WOO"  (150Hz low-pitched ambulance warble at 70% power)
-  // 1520..1630ms : YELP-1 (Fast loud accent blip)
-  // 1630..1680ms : tiny gap
-  // 1680..1790ms : YELP-2 (Fast loud accent blip)
-  unsigned long phase = millis() % 1800;
+  unsigned long now = millis();
+  if (now - lastToneUpdate < 25) return; // Smooth 40 Hz pitch sweep update (safe for ESP32 tone queue)
+  lastToneUpdate = now;
 
-  if (phase < 380 || (phase >= 760 && phase < 1140) ||
-      (phase >= 1520 && phase < 1630) || (phase >= 1680 && phase < 1790)) {
-    // High piercing "WEE" / Yelp blast (full power ON)
-    setBuzzerHardware(true);
-  } else if ((phase >= 380 && phase < 760) || (phase >= 1140 && phase < 1520)) {
-    // Lower "WOO" siren modulation (150 Hz harmonic warble)
-    unsigned long nowUs = micros();
-    unsigned long intervalUs = carrierHigh ? 4600 : 2000;
-    if (nowUs - lastCarrierUs >= intervalUs) {
-      lastCarrierUs = nowUs;
-      carrierHigh = !carrierHigh;
-      setBuzzerHardware(carrierHigh);
-    }
+  // 1400ms continuous ambulance siren wail cycle
+  unsigned long phase = now % 1400;
+  int freq;
+  if (phase < 700) {
+    freq = 1500 + (int)((phase * 1400UL) / 700UL);          // Rise: 1500 -> 2900 Hz
   } else {
-    // Short crisp separation gap
-    setBuzzerHardware(false);
+    freq = 2900 - (int)(((phase - 700) * 1400UL) / 700UL);  // Fall: 2900 -> 1500 Hz
   }
+  tone(BUZZER_PIN, freq);
 }
 
 float calculateCoPpm(int rawAdc) {
@@ -239,9 +218,9 @@ void connectWiFi() {
     Serial.println("\n[WiFi] CONNECTED SUCCESSFULLY!");
     Serial.print("[WiFi] IP: ");
     Serial.println(WiFi.localIP());
-    setBuzzerHardware(true);
+    tone(BUZZER_PIN, 2400);
     delay(120);
-    setBuzzerHardware(false);
+    stopBuzzerHardware();
   } else {
     Serial.println("\n[WiFi] Connection FAILED!");
     Serial.println("⚠️  CRITICAL: Hotspot must be set to '2.4 GHz' band in phone settings.");
@@ -433,11 +412,9 @@ void setup() {
   Serial.println("============================================================");
 
   // Pre-set HIGH (OFF) before OUTPUT mode to prevent boot click/chirp
-  setBuzzerHardware(false);
-  pinMode(BUZZER_PIN, OUTPUT);
-  setBuzzerHardware(false);
+  stopBuzzerHardware();
 
-  // Startup Ambulance test chirp (1 crisp WEE-WOO)
+  // Startup Ambulance test chirp (1 crisp rising/falling siren)
   playAmbulanceSirenCycle(1);
   Serial.printf("[OK] 3-Pin Active-LOW Ambulance Siren initialized on GPIO %d\n", BUZZER_PIN);
 
@@ -462,7 +439,7 @@ void loop() {
   }
 
   if (WiFi.status() != WL_CONNECTED) {
-    setBuzzerHardware(false);
+    stopBuzzerHardware();
     connectWiFi();
     delay(2000);
     return;
