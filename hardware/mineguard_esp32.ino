@@ -93,10 +93,15 @@ HardwareSerial gpsSerial(2);
 bool mpuReady = false;
 uint8_t detectedMpuAddress = 0;
 unsigned long lastMpuRetry = 0;
+unsigned long lastImuPoll = 0;
 unsigned long lastSend = 0;
 unsigned long lastAlertPoll = 0;
 const unsigned long SEND_INTERVAL = 4000;
 const unsigned long ALERT_POLL_INTERVAL = 2000;
+
+float ax = 0, ay = 0, az = 0;
+float gx = 0, gy = 0, gz = 0;
+String movementStatus = "Stationary";
 
 // Button debounce state
 unsigned long buttonPressStartTime = 0;
@@ -129,30 +134,59 @@ void setBuzzerHardware(bool on) {
   }
 }
 
-void playLoudAlertBurst(int count) {
-  for (int i = 0; i < count; i++) {
+void playAmbulanceSirenCycle(int cycles) {
+  for (int c = 0; c < cycles; c++) {
     setBuzzerHardware(true);
-    delay(450);
-    setBuzzerHardware(false);
-    if (i < count - 1) delay(120);
+    delay(360);
+
+    unsigned long wooStart = millis();
+    while (millis() - wooStart < 360) {
+      setBuzzerHardware(true);
+      delayMicroseconds(4600);
+      setBuzzerHardware(false);
+      delayMicroseconds(2000);
+    }
   }
+  setBuzzerHardware(false);
+}
+
+void playLoudAlertBurst(int count) {
+  playAmbulanceSirenCycle(count);
 }
 
 void updateLoudAlertSiren(bool alarmActive) {
+  static bool wasActive = false;
+  static unsigned long lastCarrierUs = 0;
+  static bool carrierHigh = false;
+
   if (!alarmActive) {
-    if (beepPhaseOn) {
+    if (wasActive || beepPhaseOn) {
+      wasActive = false;
       beepPhaseOn = false;
+      carrierHigh = false;
       setBuzzerHardware(false);
     }
     return;
   }
 
-  unsigned long now = millis();
-  unsigned long phaseDuration = beepPhaseOn ? 800 : 150;
-  if (now - lastBeepToggle >= phaseDuration) {
-    lastBeepToggle = now;
-    beepPhaseOn = !beepPhaseOn;
-    setBuzzerHardware(beepPhaseOn);
+  wasActive = true;
+  beepPhaseOn = true;
+
+  unsigned long phase = millis() % 1800;
+
+  if (phase < 380 || (phase >= 760 && phase < 1140) ||
+      (phase >= 1520 && phase < 1630) || (phase >= 1680 && phase < 1790)) {
+    setBuzzerHardware(true);
+  } else if ((phase >= 380 && phase < 760) || (phase >= 1140 && phase < 1520)) {
+    unsigned long nowUs = micros();
+    unsigned long intervalUs = carrierHigh ? 4600 : 2000;
+    if (nowUs - lastCarrierUs >= intervalUs) {
+      lastCarrierUs = nowUs;
+      carrierHigh = !carrierHigh;
+      setBuzzerHardware(carrierHigh);
+    }
+  } else {
+    setBuzzerHardware(false);
   }
 }
 
@@ -377,9 +411,8 @@ void setup() {
   setBuzzerHardware(false);
   pinMode(BUZZER_PIN, OUTPUT);
   setBuzzerHardware(false);
-  setBuzzerHardware(true); delay(140); setBuzzerHardware(false); delay(100);
-  setBuzzerHardware(true); delay(140); setBuzzerHardware(false);
-  Serial.printf("[OK] 3-Pin Active-LOW Buzzer initialized on GPIO %d\n", BUZZER_PIN);
+  playAmbulanceSirenCycle(1);
+  Serial.printf("[OK] 3-Pin Active-LOW Ambulance Siren initialized on GPIO %d\n", BUZZER_PIN);
 
   pinMode(SOS_BUTTON_PIN, INPUT_PULLUP);
   pinMode(MQ2_PIN, INPUT);
@@ -432,39 +465,40 @@ void loop() {
     alertAlreadySent = false;
   }
 
-  // 2. Read MPU-6050 + Fall/Impact Loud Siren
-  float ax = 0, ay = 0, az = 0;
-  float gx = 0, gy = 0, gz = 0;
-  String movementStatus = "Stationary";
+  // 2. Read MPU-6050 at 50 Hz (non-blocking)
+  if (mpuReady && (millis() - lastImuPoll >= 20)) {
+    lastImuPoll = millis();
+    if (readMPUData(ax, ay, az, gx, gy, gz)) {
+      float totalAccel = sqrt(ax * ax + ay * ay + az * az);
+      float devFromGravity = abs(totalAccel - 9.81);
 
-  if (mpuReady && readMPUData(ax, ay, az, gx, gy, gz)) {
-    float totalAccel = sqrt(ax * ax + ay * ay + az * az);
-    float devFromGravity = abs(totalAccel - 9.81);
-
-    if (totalAccel < 3.5 && !freeFallDetected) {
-      freeFallDetected = true;
-      freeFallStartTime = millis();
-    }
-
-    if (freeFallDetected && (millis() - freeFallStartTime < 1000)) {
-      if (totalAccel > 25.0 && (millis() - lastFallAlertSent > 15000)) {
-        lastFallAlertSent = millis();
-        freeFallDetected = false;
-        movementStatus = "Fall Detected";
-        sendAlert("POSSIBLE_FALL", "CRITICAL", "Worker fall confirmed! Free-fall followed by severe impact.", currentLat, currentLng);
+      if (totalAccel < 3.5 && !freeFallDetected) {
+        freeFallDetected = true;
+        freeFallStartTime = millis();
       }
-    } else if (millis() - freeFallStartTime >= 1000) {
-      freeFallDetected = false;
-    }
 
-    if (totalAccel > 32.0 && (millis() - lastFallAlertSent > 15000)) {
-      lastFallAlertSent = millis();
-      movementStatus = "Impact";
-      sendAlert("SUDDEN_IMPACT", "HIGH", "Severe kinetic impact vector detected on helmet shell!", currentLat, currentLng);
-    } else if (devFromGravity > 4.5) {
-      movementStatus = "High Activity";
-    } else if (devFromGravity > 1.2) {
-      movementStatus = "Moving";
+      if (freeFallDetected && (millis() - freeFallStartTime < 1000)) {
+        if (totalAccel > 25.0 && (millis() - lastFallAlertSent > 15000)) {
+          lastFallAlertSent = millis();
+          freeFallDetected = false;
+          movementStatus = "Fall Detected";
+          sendAlert("POSSIBLE_FALL", "CRITICAL", "Worker fall confirmed! Free-fall followed by severe impact.", currentLat, currentLng);
+        }
+      } else if (millis() - freeFallStartTime >= 1000) {
+        freeFallDetected = false;
+      }
+
+      if (totalAccel > 32.0 && (millis() - lastFallAlertSent > 15000)) {
+        lastFallAlertSent = millis();
+        movementStatus = "Impact";
+        sendAlert("SUDDEN_IMPACT", "HIGH", "Severe kinetic impact vector detected on helmet shell!", currentLat, currentLng);
+      } else if (devFromGravity > 4.5) {
+        movementStatus = "High Activity";
+      } else if (devFromGravity > 1.2) {
+        movementStatus = "Moving";
+      } else {
+        movementStatus = "Stationary";
+      }
     }
   }
 
@@ -553,5 +587,5 @@ void loop() {
     sendGpsLocation(currentLat, currentLng);
   }
 
-  delay(20);
+  delay(1);
 }

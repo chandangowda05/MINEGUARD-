@@ -94,10 +94,16 @@ HardwareSerial gpsSerial(2);
 bool mpuReady = false;
 uint8_t detectedMpuAddress = 0;
 unsigned long lastMpuRetry = 0;
+unsigned long lastImuPoll = 0;
 unsigned long lastSend = 0;
 unsigned long lastAlertPoll = 0;
 const unsigned long SEND_INTERVAL = 4000;
 const unsigned long ALERT_POLL_INTERVAL = 2000; // Check Supabase alerts every 2s
+
+// Static safety sensor cache between 50Hz IMU ticks
+float ax = 0, ay = 0, az = 0;
+float gx = 0, gy = 0, gz = 0;
+String movementStatus = "Stationary";
 
 // Button debounce state
 unsigned long buttonPressStartTime = 0;
@@ -123,7 +129,7 @@ unsigned long lastBeepToggle = 0;
 bool beepPhaseOn = false;
 
 // ----------------------------------------------------------------------------
-// LOUD ACTIVE-LOW BUZZER DRIVER HELPERS (低电平触发)
+// LOUD AMBULANCE SIREN ENGINE (WEE-WOO Dual-Tone + Fast Yelp)
 // ----------------------------------------------------------------------------
 void setBuzzerHardware(bool on) {
   if (on) {
@@ -133,32 +139,75 @@ void setBuzzerHardware(bool on) {
   }
 }
 
-// Immediate loud multi-burst siren when an alert is triggered locally
-void playLoudAlertBurst(int count) {
-  for (int i = 0; i < count; i++) {
+// Plays one crisp cycle of Ambulance "WEE - WOO" siren (blocking, used on SOS/Startup)
+void playAmbulanceSirenCycle(int cycles) {
+  for (int c = 0; c < cycles; c++) {
+    // "WEE" - High piercing pure tone (360ms solid loud)
     setBuzzerHardware(true);
-    delay(450);
-    setBuzzerHardware(false);
-    if (i < count - 1) delay(120);
+    delay(360);
+
+    // "WOO" - Lower modulated 150 Hz growl tone (360ms at high 70% power)
+    unsigned long wooStart = millis();
+    while (millis() - wooStart < 360) {
+      setBuzzerHardware(true);
+      delayMicroseconds(4600);
+      setBuzzerHardware(false);
+      delayMicroseconds(2000);
+    }
   }
+  setBuzzerHardware(false);
 }
 
-// Non-blocking high-volume siren cycle (800ms FULL ON / 150ms OFF) during active alerts
+// Alias for immediate alert trigger
+void playLoudAlertBurst(int count) {
+  playAmbulanceSirenCycle(count);
+}
+
+// Non-blocking continuous Ambulance Siren ("WEE -> WOO -> WEE -> WOO -> YELP")
 void updateLoudAlertSiren(bool alarmActive) {
+  static bool wasActive = false;
+  static unsigned long lastCarrierUs = 0;
+  static bool carrierHigh = false;
+
   if (!alarmActive) {
-    if (beepPhaseOn) {
+    if (wasActive || beepPhaseOn) {
+      wasActive = false;
       beepPhaseOn = false;
+      carrierHigh = false;
       setBuzzerHardware(false);
     }
     return;
   }
 
-  unsigned long now = millis();
-  unsigned long phaseDuration = beepPhaseOn ? 800 : 150;
-  if (now - lastBeepToggle >= phaseDuration) {
-    lastBeepToggle = now;
-    beepPhaseOn = !beepPhaseOn;
-    setBuzzerHardware(beepPhaseOn);
+  wasActive = true;
+  beepPhaseOn = true;
+
+  // 1800ms repeating ambulance cadence:
+  //   0..380ms   : "WEE"  (Pure max-loudness solid tone)
+  // 380..760ms   : "WOO"  (150Hz low-pitched ambulance warble at 70% power)
+  // 760..1140ms  : "WEE"  (Pure max-loudness solid tone)
+  // 1140..1520ms : "WOO"  (150Hz low-pitched ambulance warble at 70% power)
+  // 1520..1630ms : YELP-1 (Fast loud accent blip)
+  // 1630..1680ms : tiny gap
+  // 1680..1790ms : YELP-2 (Fast loud accent blip)
+  unsigned long phase = millis() % 1800;
+
+  if (phase < 380 || (phase >= 760 && phase < 1140) ||
+      (phase >= 1520 && phase < 1630) || (phase >= 1680 && phase < 1790)) {
+    // High piercing "WEE" / Yelp blast (full power ON)
+    setBuzzerHardware(true);
+  } else if ((phase >= 380 && phase < 760) || (phase >= 1140 && phase < 1520)) {
+    // Lower "WOO" siren modulation (150 Hz harmonic warble)
+    unsigned long nowUs = micros();
+    unsigned long intervalUs = carrierHigh ? 4600 : 2000;
+    if (nowUs - lastCarrierUs >= intervalUs) {
+      lastCarrierUs = nowUs;
+      carrierHigh = !carrierHigh;
+      setBuzzerHardware(carrierHigh);
+    }
+  } else {
+    // Short crisp separation gap
+    setBuzzerHardware(false);
   }
 }
 
@@ -388,10 +437,9 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT);
   setBuzzerHardware(false);
 
-  // Loud startup test chirp (2 quick beeps)
-  setBuzzerHardware(true); delay(140); setBuzzerHardware(false); delay(100);
-  setBuzzerHardware(true); delay(140); setBuzzerHardware(false);
-  Serial.printf("[OK] 3-Pin Active-LOW Buzzer initialized on GPIO %d\n", BUZZER_PIN);
+  // Startup Ambulance test chirp (1 crisp WEE-WOO)
+  playAmbulanceSirenCycle(1);
+  Serial.printf("[OK] 3-Pin Active-LOW Ambulance Siren initialized on GPIO %d\n", BUZZER_PIN);
 
   pinMode(SOS_BUTTON_PIN, INPUT_PULLUP);
   pinMode(MQ2_PIN, INPUT);
@@ -444,39 +492,40 @@ void loop() {
     alertAlreadySent = false;
   }
 
-  // 2. Read MPU-6050 + Fall/Impact Loud Siren
-  float ax = 0, ay = 0, az = 0;
-  float gx = 0, gy = 0, gz = 0;
-  String movementStatus = "Stationary";
+  // 2. Read MPU-6050 at 50 Hz (non-blocking every 20ms so ambulance siren runs smoothly)
+  if (mpuReady && (millis() - lastImuPoll >= 20)) {
+    lastImuPoll = millis();
+    if (readMPUData(ax, ay, az, gx, gy, gz)) {
+      float totalAccel = sqrt(ax * ax + ay * ay + az * az);
+      float devFromGravity = abs(totalAccel - 9.81);
 
-  if (mpuReady && readMPUData(ax, ay, az, gx, gy, gz)) {
-    float totalAccel = sqrt(ax * ax + ay * ay + az * az);
-    float devFromGravity = abs(totalAccel - 9.81);
-
-    if (totalAccel < 3.5 && !freeFallDetected) {
-      freeFallDetected = true;
-      freeFallStartTime = millis();
-    }
-
-    if (freeFallDetected && (millis() - freeFallStartTime < 1000)) {
-      if (totalAccel > 25.0 && (millis() - lastFallAlertSent > 15000)) {
-        lastFallAlertSent = millis();
-        freeFallDetected = false;
-        movementStatus = "Fall Detected";
-        sendAlert("POSSIBLE_FALL", "CRITICAL", "Worker fall confirmed! Free-fall followed by severe impact.", currentLat, currentLng);
+      if (totalAccel < 3.5 && !freeFallDetected) {
+        freeFallDetected = true;
+        freeFallStartTime = millis();
       }
-    } else if (millis() - freeFallStartTime >= 1000) {
-      freeFallDetected = false;
-    }
 
-    if (totalAccel > 32.0 && (millis() - lastFallAlertSent > 15000)) {
-      lastFallAlertSent = millis();
-      movementStatus = "Impact";
-      sendAlert("SUDDEN_IMPACT", "HIGH", "Severe kinetic impact vector detected on helmet shell!", currentLat, currentLng);
-    } else if (devFromGravity > 4.5) {
-      movementStatus = "High Activity";
-    } else if (devFromGravity > 1.2) {
-      movementStatus = "Moving";
+      if (freeFallDetected && (millis() - freeFallStartTime < 1000)) {
+        if (totalAccel > 25.0 && (millis() - lastFallAlertSent > 15000)) {
+          lastFallAlertSent = millis();
+          freeFallDetected = false;
+          movementStatus = "Fall Detected";
+          sendAlert("POSSIBLE_FALL", "CRITICAL", "Worker fall confirmed! Free-fall followed by severe impact.", currentLat, currentLng);
+        }
+      } else if (millis() - freeFallStartTime >= 1000) {
+        freeFallDetected = false;
+      }
+
+      if (totalAccel > 32.0 && (millis() - lastFallAlertSent > 15000)) {
+        lastFallAlertSent = millis();
+        movementStatus = "Impact";
+        sendAlert("SUDDEN_IMPACT", "HIGH", "Severe kinetic impact vector detected on helmet shell!", currentLat, currentLng);
+      } else if (devFromGravity > 4.5) {
+        movementStatus = "High Activity";
+      } else if (devFromGravity > 1.2) {
+        movementStatus = "Moving";
+      } else {
+        movementStatus = "Stationary";
+      }
     }
   }
 
@@ -568,5 +617,5 @@ void loop() {
     sendGpsLocation(currentLat, currentLng);
   }
 
-  delay(20);
+  delay(1); // High-speed non-blocking loop for crisp ambulance siren modulation
 }
